@@ -87,8 +87,30 @@ namespace ABeautifulPotatoLauncher
         /// 4,998 servers, every one carried an lqs tag, and of those reporting
         /// both a live player count and a non-zero queue, every single one was
         /// exactly full.
+        ///
+        /// Only a believable queue counts - see Believable.
         /// </summary>
-        public int Queue { get { return TagNumber("lqs"); } }
+        public int Queue { get { return Believable(TagNumber("lqs"), Players, MaxPlayers); } }
+
+        /// <summary>The most players a real queue is taken to hold.</summary>
+        public const int MaxRealQueue = 1000;
+
+        /// <summary>
+        /// A server's "lqs" queue if it can be real, else 0. Measured on the
+        /// 2026-12-04 list: about 45 servers claimed queues from 50 million to
+        /// 2,147,483,647 (the largest number the tag can hold), and 1,116 more
+        /// a small one (13, 3, 1 or 2, repeated hundreds of times) - every one
+        /// of them with NO players in. Nobody waits to get into an empty
+        /// server. So a queue counts only on a server with players in, real
+        /// slots (BrowserFilters.MaxRealSlots or fewer) and at most
+        /// MaxRealQueue waiting.
+        /// </summary>
+        public static int Believable(int queue, int players, int maxPlayers)
+        {
+            if (queue <= 0 || players <= 0) return 0;
+            if (maxPlayers <= 0 || maxPlayers > BrowserFilters.MaxRealSlots) return 0;
+            return queue <= MaxRealQueue ? queue : 0;
+        }
 
         /// <summary>The number attached to a tag, e.g. "lqs12" -> 12.</summary>
         private int TagNumber(string prefix)

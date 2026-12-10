@@ -1846,6 +1846,62 @@ namespace ABeautifulPotatoLauncher
         }
 
         /// <summary>
+        /// Brings the timestamp in a mod's meta.cpp up to the content Steam
+        /// actually installed. True when it was rewritten.
+        ///
+        /// WHY: DayZ judges "whose copy is newer" by this timestamp. DayZ's own
+        /// launcher rewrites it after Steam installs a mod; this one never did,
+        /// and some mods ship a stale meta.cpp in the upload itself - Community
+        /// Online Tools' said 15 July 2026 for content published 27 November,
+        /// even straight after Steam re-downloaded it. Joining a server whose
+        /// copy carried the right date then failed with "the server has a more
+        /// recent version of the mod", though the files were the same.
+        ///
+        /// The value is Steam's own record of the installed content, in the
+        /// encoding DayZ's launcher writes (checked 2026-11-28 against four
+        /// correct meta.cpp files: within 5 seconds of Steam's record). Only
+        /// ever moved FORWARD, and only the timestamp line is touched.
+        /// </summary>
+        public static bool RefreshMetaTimestamp(string steamPath, ulong id, out DateTime was, out DateTime now)
+        {
+            was = now = DateTime.MinValue;
+            if (Games.IsZomboid || steamPath == null || id == 0) return false;
+            try
+            {
+                string meta = MetaPath(steamPath, id);
+                if (!File.Exists(meta)) return false;
+
+                string folder; long size; DateTime installed;
+                if (!TryGetInstallInfo(id, out folder, out size, out installed) || installed == DateTime.MinValue) return false;
+                DateTime installedUtc = installed.ToUniversalTime();
+
+                was = LocalPublishTime(steamPath, id);
+                if (was != DateTime.MinValue && installedUtc - was <= StaleTolerance) return false;   // right already (or newer)
+
+                long unix = (long)(installedUtc - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds;
+                ulong stamp = TicksLargeEpoch + (ulong)unix * 10000000UL;
+
+                var lines = new List<string>(File.ReadAllLines(meta));
+                bool replaced = false;
+                for (int i = 0; i < lines.Count; i++)
+                {
+                    if (!lines[i].TrimStart().StartsWith("timestamp", StringComparison.OrdinalIgnoreCase)) continue;
+                    lines[i] = "timestamp = " + stamp + ";";
+                    replaced = true;
+                    break;
+                }
+                if (!replaced) lines.Add("timestamp = " + stamp + ";");
+
+                var attrs = File.GetAttributes(meta);
+                if ((attrs & FileAttributes.ReadOnly) != 0) File.SetAttributes(meta, attrs & ~FileAttributes.ReadOnly);
+                File.WriteAllLines(meta, lines, new UTF8Encoding(false));
+                now = installedUtc;
+                return true;
+            }
+            catch { return false; }
+        }
+
+        /// <summary>
         /// Where Steam put the item, how big it is, and when the content it
         /// installed was published (UTC seconds). False if it is not installed.
         /// </summary>

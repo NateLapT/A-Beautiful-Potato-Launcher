@@ -16,6 +16,65 @@ arbitrary until you know what they were measured against.
 
 ---
 
+## [Unreleased]
+
+## [0.96] - 2026-12-09
+
+### Added
+
+- **Players in queue.** The bottom bar now also counts the players waiting
+  to get into full servers - on OFFICIAL only Official servers' queues, on
+  COMMUNITY only Community servers'.
+- **STATS.** A new button opens everything the launcher knows about the
+  game's servers: players with the game open, on a server and in a queue,
+  servers by kind, and the busiest maps. Click the server with the longest
+  queue to find it in the server list. DIRECT CONNECT moved down, just
+  above CONNECT.
+- **CREATE PRESET in the Mod Manager.** Paste a list of workshop IDs (CFTools
+  can list a server's), workshop links or mod names, then tick the mods to
+  keep, name the preset and Accept. Each mod shows whether it's on this PC,
+  its size, its Workshop tags and how many 3D models it carries; "Only mods
+  with 3D models" keeps the ones whose objects a server can place - what
+  DayZ Editor needs. Mods not on this PC can be downloaded right after.
+- **Spots the same add-on loaded twice.** When two of a server's mods carry
+  a copy of the same PBO, the mod panel marks them "double add-on - also in
+  ..." (hover for which file), and joining says so in the log. When the two
+  copies differ, DayZ refuses the join with "the server has a more recent
+  version", though every mod is up to date - this names the cause.
+
+### Changed
+
+- **A server on a different game build is hard to miss.** Joining one now
+  shows a large red "SERVER CLIENT BUILD MISMATCH" warning with both builds
+  side by side and the older one marked. "Don't join" is the default; joining
+  anyway takes a click on its own button.
+- **The server list keeps working when the list service is briefly down.**
+  The launcher shows the list it saved last time (if it's under 2 hours
+  old) instead of rebuilding one from Steam, and tries the service again
+  on the next refresh.
+- **Passwords are hidden in the log.** The join line shows ***** instead of
+  the server password; tick "Show secrets" under the log to see it. The log
+  file never keeps it.
+- **Mods with an update show a bold Repair**, in the mod panel and the Mod
+  Manager, so the button to click stands out.
+- **Banded rows everywhere, easier to tell apart.** The mod panel and the Mod
+  Manager now alternate row colors like the server list, and the two shades
+  are further apart - a difference in brightness, which every kind of color
+  blindness still sees.
+- **The Mod info picture grows with the window.** It takes about a third of
+  the window's width (up to 640 pixels), keeps the picture's shape, and the
+  details beside it and the description below make room for it.
+
+### Fixed
+
+- **"The server has a more recent version of the mod" when it didn't.** DayZ
+  compares the version date in each mod's meta.cpp, and some mods ship with
+  a stale one - Community Online Tools' said July for content from late
+  November - so a fully updated mod was turned away. Joining now sets that
+  date to the copy Steam actually installed, as DayZ's own launcher does.
+- **Repair no longer says a mod finished downloading while Steam is still
+  fetching it.**
+
 ## [0.95] - 2026-11-28
 
 ### Added

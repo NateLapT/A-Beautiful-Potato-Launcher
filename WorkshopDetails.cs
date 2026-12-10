@@ -80,6 +80,89 @@ namespace ABeautifulPotatoLauncher
             return d;
         }
 
+        /// <summary>A Workshop item's title, tags and download size - see Briefs.</summary>
+        internal sealed class Brief
+        {
+            public ulong Id;
+            public bool Found;              // Steam knows the item and it is public
+            public string Title = "";
+            public string Tags = "";        // "Scripts, Weapons"
+            public long Size = -1;          // bytes, -1 when unknown
+        }
+
+        /// <summary>
+        /// Title, tags and size of many items at once, a hundred per request
+        /// (blocking - call it off the UI thread). Items Steam doesn't answer
+        /// for are missing from the result, and come back not Found when Steam
+        /// says it has no such public item. Never throws.
+        /// </summary>
+        public static Dictionary<ulong, Brief> Briefs(IList<ulong> ids)
+        {
+            var result = new Dictionary<ulong, Brief>();
+            try { ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12; } catch { }
+            var ser = new System.Web.Script.Serialization.JavaScriptSerializer { MaxJsonLength = int.MaxValue };
+
+            for (int start = 0; start < ids.Count; start += 100)
+            {
+                try
+                {
+                    var form = new NameValueCollection();
+                    int n = Math.Min(100, ids.Count - start);
+                    form.Add("itemcount", n.ToString());
+                    for (int i = 0; i < n; i++) form.Add("publishedfileids[" + i + "]", ids[start + i].ToString());
+
+                    string json;
+                    using (var web = new WebClient())
+                    {
+                        web.Headers[HttpRequestHeader.UserAgent] = "ABeautifulPotatoLauncher/" + Program.Version;
+                        json = Encoding.UTF8.GetString(web.UploadValues(
+                            "https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/", "POST", form));
+                    }
+
+                    var root = ser.DeserializeObject(json) as Dictionary<string, object>;
+                    object resp, list;
+                    if (root == null || !root.TryGetValue("response", out resp)) continue;
+                    var r = resp as Dictionary<string, object>;
+                    if (r == null || !r.TryGetValue("publishedfiledetails", out list)) continue;
+
+                    foreach (object o in (list as object[]) ?? new object[0])
+                    {
+                        var d = o as Dictionary<string, object>;
+                        ulong id;
+                        if (d == null || !ulong.TryParse(Field(d, "publishedfileid"), out id)) continue;
+
+                        var b = new Brief { Id = id, Found = Field(d, "result") == "1" };
+                        b.Title = Field(d, "title");
+                        if (b.Title.Length == 0) b.Found = false;
+                        long size;
+                        if (long.TryParse(Field(d, "file_size"), out size)) b.Size = size;
+
+                        object tags;
+                        if (d.TryGetValue("tags", out tags) && tags is object[])
+                        {
+                            var names = new List<string>();
+                            foreach (object t in (object[])tags)
+                            {
+                                var td = t as Dictionary<string, object>;
+                                string tag = td == null ? "" : Field(td, "tag");
+                                if (tag.Length > 0) names.Add(tag);
+                            }
+                            b.Tags = string.Join(", ", names);
+                        }
+                        result[id] = b;
+                    }
+                }
+                catch { }
+            }
+            return result;
+        }
+
+        private static string Field(Dictionary<string, object> d, string key)
+        {
+            object v;
+            return d.TryGetValue(key, out v) && v != null ? Convert.ToString(v, System.Globalization.CultureInfo.InvariantCulture) : "";
+        }
+
         /// <summary>A profile's display name, from its public XML; "" when it can't be had.</summary>
         private static string NameOf(string steamId)
         {

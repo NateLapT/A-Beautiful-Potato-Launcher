@@ -217,6 +217,24 @@ namespace ABeautifulPotatoLauncher
             Save();
         }
 
+        /// <summary>
+        /// Saves <paramref name="keys"/> as <paramref name="name"/>, replacing a
+        /// preset of that name - CREATE PRESET, which builds one from a list of
+        /// workshop ids rather than from the ticked mods.
+        /// </summary>
+        public static void CreatePreset(string name, IEnumerable<string> keys)
+        {
+            name = CleanName(name);
+            var list = Presets();
+            list.RemoveAll(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase));
+            list.Add(new ModPreset
+            {
+                Name = name,
+                Keys = keys.Where(k => !string.IsNullOrEmpty(k)).Distinct(StringComparer.OrdinalIgnoreCase).ToList()
+            });
+            SavePresets(list);
+        }
+
         /// <summary>Renames a preset and, when asked, gives it the loaded set.</summary>
         public static void EditPreset(string oldName, string newName, bool takeLoaded)
         {

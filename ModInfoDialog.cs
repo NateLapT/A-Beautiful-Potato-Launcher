@@ -25,8 +25,13 @@ namespace ABeautifulPotatoLauncher
 
         private const string CreatorRow = "Creator";
 
-        /// <summary>The mod's Workshop preview, top right; rows beside it are kept clear of it.</summary>
+        /// <summary>
+        /// The mod's Workshop preview, top right; rows beside it are kept clear
+        /// of it. It scales with the window - about a third of its width, never
+        /// under PreviewSize or over PreviewMax - and keeps the picture's shape.
+        /// </summary>
         private const int PreviewSize = 128;
+        private const int PreviewMax = 640;
 
         public static void Show(IWin32Window owner, Mod mod, string steamPath)
         {
@@ -76,6 +81,7 @@ namespace ABeautifulPotatoLauncher
                     f.Controls.Add(preview);
                 }
                 Label creatorValue = null;
+                var values = new List<Label>();
 
                 int y = 50;
                 foreach (var kv in facts)
@@ -89,26 +95,74 @@ namespace ABeautifulPotatoLauncher
                         Anchor = AnchorStyles.Top | AnchorStyles.Left
                     });
 
-                    // Rows beside the preview stop short of it.
-                    int width = f.ClientSize.Width - 150
-                              - (preview != null && y < preview.Bottom + 4 ? PreviewSize + 12 : 0);
+                    // Its width is set by Layout below: it grows with the window,
+                    // so widening the dialog really does reveal more of a long
+                    // value, and rows beside the preview stop short of it.
                     var value = new Label
                     {
                         Text = kv.Value,
-                        Bounds = new Rectangle(134, y, width, 20),
+                        Bounds = new Rectangle(134, y, 100, 20),
                         ForeColor = Color.Gainsboro,
                         UseMnemonic = false,
                         AutoEllipsis = true,
-                        // Grows with the window, so widening the dialog really
-                        // does reveal more of a long value.
-                        Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
+                        Anchor = AnchorStyles.Top | AnchorStyles.Left
                     };
                     // And when it still does not fit, hovering shows all of it.
                     tips.SetToolTip(value, kv.Value);
                     f.Controls.Add(value);
+                    values.Add(value);
                     if (kv.Key == CreatorRow) creatorValue = value;
                     y += 23;
                 }
+                int factsBottom = y;
+
+                // The overview box, when the mod has one; Layout places it.
+                TextBox desc = null;
+                const int minBox = 120;
+                const int bottomGap = 44 + 10;               // button row + margin
+
+                // Preview, rows and overview, worked out again whenever the
+                // window changes size (and when the picture arrives, since its
+                // shape decides its height).
+                Action layout = () =>
+                {
+                    int cw = f.ClientSize.Width, ch = f.ClientSize.Height;
+                    if (cw <= 0 || ch <= 0) return;        // minimized
+
+                    int pw = 0, ph = 0;
+                    bool pic = preview != null && preview.Visible;
+                    if (pic)
+                    {
+                        Image img = preview.Image;
+                        double aspect = img != null && img.Width > 0 ? (double)img.Height / img.Width : 1.0;
+
+                        // About a third of the width, leaving the values at
+                        // least 220 pixels beside it ...
+                        pw = Math.Max(PreviewSize, Math.Min(PreviewMax, Math.Min(cw / 3, cw - 150 - 12 - 220)));
+                        ph = (int)Math.Round(pw * aspect);
+                        // ... and short enough to leave the overview a readable
+                        // box (or the buttons their row) underneath.
+                        int room = ch - 50 - bottomGap - (desc != null ? minBox + 8 : 8);
+                        if (ph > room)
+                        {
+                            ph = Math.Max(room, Math.Min(PreviewSize, ph));
+                            pw = (int)Math.Round(ph / aspect);
+                        }
+                        preview.Bounds = new Rectangle(cw - 16 - pw, 50, pw, ph);
+                    }
+
+                    foreach (var v in values)
+                    {
+                        bool beside = pic && v.Top < 50 + ph + 4;
+                        v.Width = Math.Max(40, cw - 150 - (beside ? pw + 12 : 0));
+                    }
+
+                    if (desc != null)
+                    {
+                        int top = Math.Max(factsBottom, pic ? 50 + ph : 0) + 8;
+                        desc.Bounds = new Rectangle(16, top, cw - 32, Math.Max(40, ch - top - bottomGap));
+                    }
+                };
 
                 // Who published it, and its picture - from Steam, after the
                 // window is up, so it opens at once. See WorkshopDetails.
@@ -139,6 +193,7 @@ namespace ABeautifulPotatoLauncher
                                 {
                                     if (d.Preview != null) preview.Image = d.Preview;
                                     else preview.Visible = false;
+                                    layout();
                                 }
                             }));
                         }
@@ -155,14 +210,12 @@ namespace ABeautifulPotatoLauncher
                     // which shrank to a single unreadable line once the list of
                     // facts got longer. The window is made taller first if that
                     // would leave less than a readable box.
-                    const int minBox = 120;
                     int top = y + 8;
-                    int bottomGap = 44 + 10;                 // button row + margin
                     int need = top + minBox + bottomGap;
                     if (f.ClientSize.Height < need)
                         f.ClientSize = new Size(f.ClientSize.Width, need);
 
-                    var desc = new TextBox
+                    desc = new TextBox
                     {
                         Text = overview.Replace("\r\n", "\n").Replace("\n", "\r\n"),
                         Bounds = new Rectangle(16, top, f.ClientSize.Width - 32,
@@ -175,8 +228,7 @@ namespace ABeautifulPotatoLauncher
                         ForeColor = Color.Gainsboro,
                         BorderStyle = BorderStyle.FixedSingle,
                         TabStop = false,                     // no select-all on open
-                        Anchor = AnchorStyles.Top | AnchorStyles.Bottom
-                               | AnchorStyles.Left | AnchorStyles.Right
+                        Anchor = AnchorStyles.Top | AnchorStyles.Left
                     };
                     f.Controls.Add(desc);
                     f.Shown += (s, e) => { desc.SelectionStart = 0; desc.SelectionLength = 0; };
@@ -247,6 +299,9 @@ namespace ABeautifulPotatoLauncher
                 f.Controls.Add(close);
                 f.AcceptButton = close;
                 f.CancelButton = close;
+
+                layout();
+                f.Resize += (s, e) => layout();
 
                 UiCursors.ApplyTo(f);
                 f.ShowDialog(owner);

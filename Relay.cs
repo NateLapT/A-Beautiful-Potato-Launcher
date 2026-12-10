@@ -41,12 +41,33 @@ using System.Text;
 
 namespace ABeautifulPotatoLauncher
 {
+    /// <summary>The service's fake verdicts - see Relay.TryFakes.</summary>
+    internal sealed class RelayFakes
+    {
+        public readonly HashSet<string> FarmHosts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        public readonly HashSet<string> FakePop = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>Left out, as the service leaves it out: caught faking players, or empty on a farm address.</summary>
+        public bool Excludes(BrowserServer s)
+        {
+            return s != null && (FakePop.Contains(s.Endpoint) || (s.Players <= 0 && FarmHosts.Contains(s.Host ?? "")));
+        }
+
+        public bool SameAs(RelayFakes o)
+        {
+            return o != null && FarmHosts.SetEquals(o.FarmHosts) && FakePop.SetEquals(o.FakePop);
+        }
+    }
+
     internal static class Relay
     {
         private const string DefaultBase = "https://serverlist.beautifulpotato.com";
 
         /// <summary>A list not rebuilt for this long is treated as unavailable.</summary>
         public static readonly TimeSpan MaxAge = TimeSpan.FromHours(2);
+
+        /// <summary>How TryList's "problem" starts when it returned the copy kept last time.</summary>
+        public const string SavedCopy = "the service didn't answer - using the list saved from it";
 
         static Relay()
         {
@@ -88,7 +109,27 @@ namespace ABeautifulPotatoLauncher
         {
             builtUtc = DateTime.MinValue;
             byte[] gz = Download("list", out problem);
-            if (gz == null) return null;
+
+            // THE SERVICE IS DOWN - most often for a minute while it is updated.
+            // The copy kept from the last download is the service's own
+            // filtered list; Steam's is raw (fakes, invented queues). So that
+            // copy is used while it is recent (MaxAge, checked below), and Steam
+            // only when there is no recent one. Kept in "problem" so the log
+            // says which it was; the next refresh asks the service again.
+            if (gz == null)
+            {
+                try
+                {
+                    string cache = CacheFile("list");
+                    if (File.Exists(cache) && DateTime.UtcNow - File.GetLastWriteTimeUtc(cache) < MaxAge)
+                    {
+                        gz = File.ReadAllBytes(cache);
+                        problem = SavedCopy + " (" + problem + ")";
+                    }
+                }
+                catch { }
+                if (gz == null) return null;
+            }
 
             List<BrowserServer> list;
             try { list = ServerStore.ParseList(Lines(gz), lastSeen, false); }
@@ -186,6 +227,26 @@ namespace ABeautifulPotatoLauncher
                 return true;
             }
             catch { return false; }
+        }
+
+        /// <summary>
+        /// The copy of the list kept last time, with when it was downloaded -
+        /// for the bottom bar and STATS before (or without) a download this
+        /// session. Null when there is no copy, or it is older than MaxAge.
+        /// Reads the whole list, so call it off the UI thread.
+        /// </summary>
+        public static List<BrowserServer> TrySavedList(out DateTime savedUtc)
+        {
+            savedUtc = DateTime.MinValue;
+            try
+            {
+                string cache = CacheFile("list");
+                if (!File.Exists(cache)) return null;
+                savedUtc = File.GetLastWriteTimeUtc(cache);
+                if (DateTime.UtcNow - savedUtc > MaxAge) return null;
+                return ServerStore.ParseList(Lines(File.ReadAllBytes(cache)), null, false);
+            }
+            catch { return null; }
         }
 
         // ------------------------------------------------------------ mods --
@@ -460,6 +521,41 @@ namespace ABeautifulPotatoLauncher
             return approved;
         }
 
+        // ----------------------------------------------------------- fakes --
+
+        /// <summary>
+        /// What the service judged fake: farm addresses (their EMPTY servers)
+        /// and servers caught claiming players they don't list. From the
+        /// service, or the copy kept last time however old - so a list taken
+        /// from Steam while the service is down still leaves them out. Null
+        /// when there is neither (or this service doesn't publish it yet).
+        /// </summary>
+        public static RelayFakes TryFakes()
+        {
+            string problem;
+            byte[] gz = Download("fakes", out problem);
+            try { if (gz == null && File.Exists(CacheFile("fakes"))) gz = File.ReadAllBytes(CacheFile("fakes")); }
+            catch { }
+            if (gz == null) return null;
+
+            var fakes = new RelayFakes();
+            if (gz.Length == 0) return fakes;
+            try
+            {
+                foreach (string line in Lines(gz))
+                {
+                    string[] f = line.Split('\t');
+                    if (f.Length < 2) continue;
+                    string v = f[1].Trim();
+                    if (v.Length == 0) continue;
+                    if (f[0] == "farm") fakes.FarmHosts.Add(v);
+                    else if (f[0] == "fakepop" && v.IndexOf(':') > 0) fakes.FakePop.Add(v);
+                }
+            }
+            catch { return null; }
+            return fakes;
+        }
+
         // --------------------------------------------------------- malware --
 
         /// <summary>
@@ -502,6 +598,34 @@ namespace ABeautifulPotatoLauncher
             }
             catch { return null; }
             return info;
+        }
+
+        // ----------------------------------------------------------- stats --
+
+        /// <summary>
+        /// The service's last refresh in numbers, for the Stats window:
+        /// "listed" (what Steam listed), "fabricated" (left out as fake),
+        /// "fakepop" (of those, inventing players), "leftout" (blocked or
+        /// running malware), "published". Null when the service doesn't
+        /// publish them (yet) and no copy was kept.
+        /// </summary>
+        public static Dictionary<string, long> TryStats()
+        {
+            string problem;
+            byte[] gz = Download("stats", out problem);
+            if (gz == null || gz.Length == 0) return null;
+            var d = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                foreach (string line in Lines(gz))
+                {
+                    string[] f = line.Split('\t');
+                    long v;
+                    if (f.Length >= 2 && long.TryParse(f[1], out v)) d[f[0].Trim()] = v;
+                }
+            }
+            catch { return null; }
+            return d;
         }
 
         // ------------------------------------------------------------ wire --

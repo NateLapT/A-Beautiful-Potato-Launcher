@@ -216,13 +216,33 @@ namespace ABeautifulPotatoLauncher
             AppDomain.CurrentDomain.UnhandledException += (s, e) =>
                 LogCrash("background thread", e.ExceptionObject as Exception);
 
+            // ONE popup, however many times it fails. A fault in something
+            // that runs per row - a list's event, a paint - throws once per row,
+            // and a popup each was dozens of OKs to click (2026-12-01). Every
+            // one is still logged; the popup shows while none is open, and the
+            // same message not again for a minute.
+            bool showing = false;
+            string lastShown = null;
+            DateTime lastAt = DateTime.MinValue;
             Application.ThreadException += (s, e) =>
             {
                 LogCrash("UI thread", e.Exception);
-                MessageBox.Show(
-                    "Something went wrong:\r\n\r\n" + e.Exception.Message
-                    + "\r\n\r\nThe details are in logs\\launcher.log.",
-                    "A Beautiful Potato Launcher", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                string msg = e.Exception.Message;
+                if (showing || (msg == lastShown && DateTime.UtcNow - lastAt < TimeSpan.FromMinutes(1))) return;
+                showing = true;
+                try
+                {
+                    MessageBox.Show(
+                        "Something went wrong:\r\n\r\n" + msg
+                        + "\r\n\r\nThe details are in logs\\launcher.log.",
+                        "A Beautiful Potato Launcher", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+                finally
+                {
+                    showing = false;
+                    lastShown = msg;
+                    lastAt = DateTime.UtcNow;
+                }
             };
 
             Application.EnableVisualStyles();
@@ -266,7 +286,7 @@ namespace ABeautifulPotatoLauncher
         {
             try
             {
-                File.AppendAllText(LogFile, "[" + DateTime.Now.ToString("HH:mm:ss") + "] " + msg + Environment.NewLine);
+                File.AppendAllText(LogFile, "[" + DateTime.Now.ToString("HH:mm:ss") + "] " + Secrets.Mask(msg) + Environment.NewLine);
             }
             catch { }
         }
@@ -337,7 +357,7 @@ namespace ABeautifulPotatoLauncher
                     if (t.Length <= 3) continue;
                     if (!t.StartsWith("lqs", StringComparison.OrdinalIgnoreCase)) continue;
                     int v;
-                    if (int.TryParse(t.Substring(3), out v) && v >= 0) return v;
+                    if (int.TryParse(t.Substring(3), out v) && v >= 0) return BrowserServer.Believable(v, Players, MaxPlayers);
                 }
                 return 0;
             }
@@ -544,10 +564,9 @@ namespace ABeautifulPotatoLauncher
         // tinting made "favourite" and "offline" compete for the same signal.
         private static readonly Color RowNormal  = Color.Gainsboro;
 
-        // Alternating row backgrounds, a couple of shades apart so the banding
-        // guides the eye across a wide row without lifting off the dark theme.
-        internal static readonly Color RowBandA = Color.FromArgb(28, 28, 30);
-        internal static readonly Color RowBandB = Color.FromArgb(34, 34, 38);
+        // Alternating row backgrounds - see RowBands, which every list shares.
+        internal static readonly Color RowBandA = RowBands.A;
+        internal static readonly Color RowBandB = RowBands.B;
         private static readonly Color RowOffline = Color.FromArgb(150, 96, 96);
         private static readonly Color StatusOn   = Color.FromArgb(120, 200, 120);
         private static readonly Color StatusOff  = Color.FromArgb(205, 105, 105);
@@ -1219,7 +1238,11 @@ namespace ABeautifulPotatoLauncher
                 {
                     try
                     {
+                        // Not while Steam still has it downloading or queued:
+                        // the old copy on disk can look current before the new
+                        // one has arrived.
                         if (SteamWorkshop.IsInstalled(steam, id)
+                            && !SteamWorkshop.IsBusy(id)
                             && !SteamWorkshop.NeedsUpdate(steam, id)) landed.Add(id);
                     }
                     catch { }
@@ -1806,6 +1829,7 @@ namespace ABeautifulPotatoLauncher
                 Dock = DockStyle.Fill,
                 View = View.Details,
                 FullRowSelect = true,
+                ShowItemToolTips = true,          // a doubled add-on says where else it is
                 BackColor = Panel,
                 ForeColor = Color.Gainsboro,
                 BorderStyle = BorderStyle.FixedSingle
@@ -1909,6 +1933,25 @@ namespace ABeautifulPotatoLauncher
                 Font = new Font("Consolas", 8.5f)
             };
             innerSplit.Panel2.Controls.Add(_log);
+
+            // SECRETS STAY HIDDEN unless asked for - see Secrets. The box below
+            // the log shows them for as long as it is ticked; it starts unticked
+            // every time the launcher opens.
+            var logBar = new Panel { Dock = DockStyle.Bottom, Height = 22, BackColor = Ink };
+            _showSecrets = new CheckBox
+            {
+                Text = "Show secrets",
+                Dock = DockStyle.Left,
+                Width = 120,
+                ForeColor = Dim,
+                FlatStyle = FlatStyle.Flat,
+                Padding = new Padding(6, 0, 0, 0)
+            };
+            new ToolTip().SetToolTip(_showSecrets, "Show server passwords in the log. The log file never keeps them.");
+            _showSecrets.CheckedChanged += (s, e) => RedrawLog();
+            logBar.Controls.Add(_showSecrets);
+            innerSplit.Panel2.Controls.Add(logBar);
+            innerSplit.Panel2.Controls.SetChildIndex(_log, 0);      // the log fills what the bar leaves
 
             main.Controls.SetChildIndex(outerSplit, 0);
             main.Controls.SetChildIndex(_filterPanel, 1);
@@ -2182,7 +2225,14 @@ namespace ABeautifulPotatoLauncher
                 ry += 30;
             }
 
-            var direct = MakeBtn("DIRECT CONNECT", new Rectangle(20, ry, 170, 28),
+            var stats = MakeBtn("STATS", new Rectangle(20, ry, 170, 26), Panel2);
+            stats.Font = new Font("Segoe UI", 8f, FontStyle.Bold);
+            stats.Click += (s, e) => ShowStats();
+            rail.Controls.Add(stats);
+            new ToolTip().SetToolTip(stats, "Players, queues and servers across " + Games.Name + " right now");
+
+            // DIRECT CONNECT sits just above CONNECT: both join a server.
+            var direct = MakeBtn("DIRECT CONNECT", new Rectangle(20, 0, 170, 28),
                                  Color.FromArgb(58, 78, 104));
             direct.Font = new Font("Segoe UI", 9f, FontStyle.Bold);
             direct.Click += OnDirectConnect;
@@ -2192,8 +2242,69 @@ namespace ABeautifulPotatoLauncher
             _connect.Font = new Font("Segoe UI", 13f, FontStyle.Bold);
             _connect.Click += OnConnect;
             rail.Controls.Add(_connect);
-            rail.Resize += (s, e) => _connect.Top = rail.ClientSize.Height - 72;
-            _connect.Top = rail.ClientSize.Height - 72;
+            Action placeBottom = () =>
+            {
+                _connect.Top = rail.ClientSize.Height - 72;
+                direct.Top = _connect.Top - direct.Height - 6;
+            };
+            rail.Resize += (s, e) => placeBottom();
+            placeBottom();
+        }
+
+        /// <summary>
+        /// The STATS window: what the last server list says about players,
+        /// queues and servers, Steam's count of everyone with the game open,
+        /// and what the service left out of the list. See StatsDialog.
+        /// </summary>
+        private void ShowStats()
+        {
+            StatsDialog.Show(this, _stats, _steamPlayers, _steamPlayersParts, _steamPlayersAt,
+                             IsSteamTab(_tab) ? _hiddenFakes : -1, TabName(_tab), ShowServerInList);
+        }
+
+        /// <summary>A server to select once it is in the list - see ShowServerInList and SetRows.</summary>
+        private string _revealEndpoint;
+        private DateTime _revealAsked;
+
+        /// <summary>
+        /// Selects a server in the list and scrolls to it, from a link (the
+        /// STATS window's longest queue). Moves to its tab - OFFICIAL or
+        /// COMMUNITY - and, if the search or filters hide it there, searches
+        /// for its address. When the tab's list is still on its way, SetRows
+        /// selects it on arrival.
+        /// </summary>
+        private void ShowServerInList(string endpoint, bool official)
+        {
+            if (string.IsNullOrEmpty(endpoint)) return;
+            var tab = official ? Tab.Official : Tab.Community;
+            Button tabButton;
+            if (_tab != tab && _tabs.TryGetValue(tab, out tabButton)) OnTabClick(tabButton, EventArgs.Empty);
+
+            if (!RevealRow(endpoint))
+            {
+                _search.Text = endpoint;
+                _searchHint.Visible = false;
+                ApplyFilters();
+                if (!RevealRow(endpoint)) { _revealEndpoint = endpoint; _revealAsked = DateTime.UtcNow; }
+            }
+            _list.Focus();
+        }
+
+        /// <summary>Selects and scrolls to the server, if it is in the list; false if it isn't.</summary>
+        private bool RevealRow(string endpoint)
+        {
+            int i;
+            if (endpoint == null || _rows == null || !_rowIndex.TryGetValue(endpoint, out i)) return false;
+            if (i < 0 || i >= _list.VirtualListSize) return false;
+            try
+            {
+                _list.SelectedIndices.Clear();
+                _list.SelectedIndices.Add(i);       // SelectedIndexChanged shows its mods
+                _list.EnsureVisible(i);
+            }
+            catch { return false; }
+            _revealEndpoint = null;
+            return true;
         }
 
         private Panel BuildFilterPanel()
@@ -2628,6 +2739,7 @@ namespace ABeautifulPotatoLauncher
         private void OnTabClick(object sender, EventArgs e)
         {
             var next = (Tab)((Button)sender).Tag;
+            _revealEndpoint = null;             // a server asked for on another tab
 
             // Each tab keeps its own search. One shared box meant a name typed
             // on COMMUNITY followed the player to OFFICIAL and LAN, where it
@@ -2647,6 +2759,7 @@ namespace ABeautifulPotatoLauncher
             ServerStore.SaveTab((int)_tab);
             SaveSearches();
             HighlightTab();
+            RenderPlayersOnline();              // the queue is per tab
             ReadFilterUi();
             PaintFilterToggle();
             RefreshCurrent();
@@ -3562,6 +3675,14 @@ namespace ABeautifulPotatoLauncher
             _visTimer.Start();
             SweepAll(rows);
             _list.Invalidate();
+
+            // A server asked for (ShowServerInList) before the list arrived.
+            // Given up after a minute, so it can't take the selection away later.
+            if (_revealEndpoint != null)
+            {
+                if (DateTime.UtcNow - _revealAsked > TimeSpan.FromMinutes(1)) _revealEndpoint = null;
+                else RevealRow(_revealEndpoint);
+            }
         }
 
         /// <summary>
@@ -3818,17 +3939,13 @@ namespace ABeautifulPotatoLauncher
         /// </summary>
         private void ShowPlayersOnline(List<BrowserServer> list, DateTime builtUtc)
         {
-            long players = 0;
-            int servers = 0;
-            foreach (var s in list)
-            {
-                if (s.Players <= 0) continue;
-                players += s.Players;
-                servers++;
-            }
+            _stats = ServerStats.From(list, builtUtc);
             _playersShownUtc = DateTime.UtcNow;
-            ShowPlayersOnline(players, servers, builtUtc);
+            ShowPlayersOnline(_stats.Players, _stats.WithPlayers, builtUtc);
         }
+
+        /// <summary>The last list added up - the queue in the bottom bar, and STATS. Null until there is one.</summary>
+        private ServerStats _stats;
 
         /// <summary>When a downloaded list last set the figure - the saved copy read at start-up must not overwrite it.</summary>
         private DateTime _playersShownUtc = DateTime.MinValue;
@@ -3842,15 +3959,17 @@ namespace ABeautifulPotatoLauncher
         {
             System.Threading.Tasks.Task.Run(() =>
             {
-                long players;
-                int servers;
                 DateTime saved;
-                if (!Relay.TrySavedPlayers(out players, out servers, out saved)) return;
+                var list = Relay.TrySavedList(out saved);
+                if (list == null) return;
+                var stats = ServerStats.From(list, saved);
                 try
                 {
                     BeginInvoke((Action)(() =>
                     {
-                        if (!_closing && _playersShownUtc == DateTime.MinValue) ShowPlayersOnline(players, servers, saved);
+                        if (_closing || _playersShownUtc != DateTime.MinValue) return;
+                        _stats = stats;
+                        ShowPlayersOnline(stats.Players, stats.WithPlayers, saved);
                     }));
                 }
                 catch (InvalidOperationException) { }
@@ -3926,7 +4045,16 @@ namespace ABeautifulPotatoLauncher
             else
                 _playersLabel.Text = _serverPlayers.ToString("N0") + " on " + Games.Name + " servers";
 
+            // The queue for the tab on screen: OFFICIAL counts Bohemia's
+            // servers' queues, COMMUNITY everyone else's, other tabs all.
+            string queueWhose;
+            long queue = QueueForTab(out queueWhose);
+            if (queue >= 0) _playersLabel.Text += "  ·  " + queue.ToString("N0") + " in queue";
+
             var tip = new List<string>();
+            if (queue >= 0)
+                tip.Add(queue.ToString("N0") + " in queue: players waiting to get into " + queueWhose
+                        + " that are full, as the servers report it. They aren't counted in \"on servers\".");
             if (_steamPlayers >= 0)
                 tip.Add(_steamPlayers.ToString("N0") + " playing" + _steamPlayersParts + ": everyone with " + Games.Name
                         + " running, as Steam counts it - in the menu, in a queue and offline too ("
@@ -3940,6 +4068,21 @@ namespace ABeautifulPotatoLauncher
 
             _playersChip.Width = TextRenderer.MeasureText(_playersLabel.Text, _playersLabel.Font).Width + 20 + _playersChip.Padding.Left;
             _playersChip.Visible = true;
+        }
+
+        /// <summary>
+        /// Players waiting in queues on the servers of the tab on screen -
+        /// Official or Community; every server on the other tabs. -1 when no
+        /// list has been added up yet, or for Project Zomboid (no queue).
+        /// </summary>
+        private long QueueForTab(out string whose)
+        {
+            whose = "servers";
+            if (_stats == null || Games.IsZomboid) return -1;
+            if (_tab == Tab.Official) { whose = "Official servers"; return _stats.QueueOfficial; }
+            if (_tab == Tab.Community) { whose = "Community servers"; return _stats.QueueCommunity; }
+            whose = "servers (Official and Community)";
+            return _stats.Queue;
         }
 
         private void OnRelayList(List<BrowserServer> list, Dictionary<string, long> seen, DateTime built,
@@ -3956,6 +4099,9 @@ namespace ABeautifulPotatoLauncher
                 if (key == CacheKey) StartCommunityQuery();
                 return;
             }
+            if (problem != null && problem.StartsWith(Relay.SavedCopy))
+                Log("Couldn't reach the Beautiful Potato server list - showing the copy saved from it "
+                    + built.ToLocalTime().ToString("HH:mm") + "; it's asked again on the next refresh.");
 
             ShowPlayersOnline(list, built);
 
@@ -5010,6 +5156,12 @@ namespace ABeautifulPotatoLauncher
                     _hiddenDefaultNames++;
                     continue;
                 }
+
+                // Judged fake by the service: never shown, whichever list this
+                // is (see _relayFakes) - except a server the player chose.
+                if (!Games.IsZomboid && _relayFakes.Excludes(srv) && !_favourites.Contains(srv.Endpoint)
+                    && !_allowed.Contains(srv.Host ?? "") && !_allowed.Contains(BrowserFilters.Subnet24(srv.Host)))
+                    continue;
 
                 string reason = FakeReason(srv);
                 if (reason != null)
@@ -6513,6 +6665,9 @@ namespace ABeautifulPotatoLauncher
                 MalwareInfo malware = null;
                 try { malware = Relay.TryMalware(); }
                 catch { }
+                RelayFakes fakes = null;
+                try { fakes = Relay.TryFakes(); }
+                catch { }
                 try
                 {
                     BeginInvoke((Action)(() =>
@@ -6520,6 +6675,11 @@ namespace ABeautifulPotatoLauncher
                         _flagsBusy = false;
                         if (_closing) return;
                         if (malware != null) ApplyMalware(malware);
+                        if (fakes != null && !fakes.SameAs(_relayFakes))
+                        {
+                            _relayFakes = fakes;
+                            if (IsSteamTab(_tab) && _cache.Count > 0) RenderFromCache();
+                        }
                         if (approved != null && !approved.SetEquals(_slotsApproved))
                         {
                             _slotsApproved = approved;
@@ -6542,6 +6702,13 @@ namespace ABeautifulPotatoLauncher
 
         /// <summary>Mods flagged as malware, and servers running them - see MalwareInfo.</summary>
         private MalwareInfo _malware = new MalwareInfo();
+
+        /// <summary>
+        /// What the service judged fake (Relay.TryFakes) - left out of EVERY
+        /// list, as the service's own download leaves them out, so a list
+        /// taken from Steam while the service is down is screened the same.
+        /// </summary>
+        private RelayFakes _relayFakes = new RelayFakes();
 
         /// <summary>The current malware list, for the Mod Manager.</summary>
         internal MalwareInfo Malware { get { return _malware; } }
@@ -8286,6 +8453,52 @@ namespace ABeautifulPotatoLauncher
             catch { }
         }
 
+        /// <summary>
+        /// Looks, in the background, for add-ons two of this server's mods both
+        /// carry (see DoubleAddons), and marks those mods in the panel.
+        /// </summary>
+        private void FindDoubleAddons(string endpoint, List<Mod> mods, string steamPath)
+        {
+            System.Threading.Tasks.Task.Run(() =>
+            {
+                List<DoubleAddons.Double> doubles;
+                try
+                {
+                    doubles = DoubleAddons.Find(mods.Where(m => m != null)
+                        .Select(m => new KeyValuePair<string, string>(m.Name, ModCopies.InUseFolder(m, steamPath))).ToList());
+                }
+                catch { return; }
+                if (doubles.Count == 0) return;
+                try { BeginInvoke((Action)(() => MarkDoubleAddons(endpoint, doubles))); }
+                catch (InvalidOperationException) { }
+            });
+        }
+
+        private void MarkDoubleAddons(string endpoint, List<DoubleAddons.Double> doubles)
+        {
+            if (_closing || _modsShownFor != endpoint) return;
+            foreach (ListViewItem it in _mods.Items)
+            {
+                var m = it.Tag as Mod;
+                if (m == null) continue;
+                var mine = doubles.Where(d => d.Mods.Contains(m.Name, StringComparer.OrdinalIgnoreCase)).ToList();
+                if (mine.Count == 0) continue;
+
+                var others = mine.SelectMany(d => d.Mods).Where(n => !n.Equals(m.Name, StringComparison.OrdinalIgnoreCase))
+                                 .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                it.ToolTipText = "Loaded twice: " + string.Join("; ", mine.Select(d => d.File + " is also in "
+                                     + string.Join(", ", d.Mods.Where(n => !n.Equals(m.Name, StringComparison.OrdinalIgnoreCase)))))
+                               + ".\r\nWhen the copies differ, DayZ refuses the join: \"the server has a more recent version\".";
+
+                // Only over a plain "installed": missing, out of date or
+                // malware say more, and stay.
+                var status = it.SubItems[MColStatus];
+                if (!status.Text.StartsWith("installed", StringComparison.OrdinalIgnoreCase)) continue;
+                status.Text = "double add-on - also in " + string.Join(", ", others);
+                status.ForeColor = Color.FromArgb(225, 175, 90);
+            }
+        }
+
         private void PopulateMods(Row row, ServerRules rules)
         {
             _mods.BeginUpdate();
@@ -8331,9 +8544,13 @@ namespace ABeautifulPotatoLauncher
                     foreach (var mod in rules.Mods)
                     {
                         if (!ModFindMatches(mod)) continue;
-                        _mods.Items.Add(MakeModRow(mod, steamPath));
+                        var modRow = MakeModRow(mod, steamPath);
+                        RowBands.Paint(modRow, shown);       // banded like the server list
+                        _mods.Items.Add(modRow);
                         shown++;
                     }
+
+                    if (!Games.IsZomboid) FindDoubleAddons(row.Endpoint, rules.Mods.ToList(), steamPath);
 
                     // Say so when the list is being narrowed, otherwise a
                     // forgotten search looks like a server that lost its mods.
@@ -8725,6 +8942,14 @@ namespace ABeautifulPotatoLauncher
         /// <summary>A mod loaded from a copy the player picked, not its normal one.</summary>
         private static readonly Color ChosenCopy = Color.FromArgb(130, 190, 230);
 
+        private Font _boldModFont;
+
+        /// <summary>The mod panel's font in bold - Repair on a mod with an update.</summary>
+        private Font BoldModFont
+        {
+            get { return _boldModFont ?? (_boldModFont = new Font(_mods.Font, FontStyle.Bold)); }
+        }
+
         private ListViewItem MakeModRow(Mod m, string steam)
         {
             if (Games.IsZomboid) return MakeZomboidModRow(m, steam);
@@ -8839,6 +9064,8 @@ namespace ABeautifulPotatoLauncher
 
             var link = Color.FromArgb(120, 150, 190);
             it.SubItems[MColRepair].ForeColor = link;
+            // An update waiting: Repair is the thing to click, so it stands out.
+            if (stale && have) it.SubItems[MColRepair].Font = BoldModFont;
             it.SubItems[MColSub].ForeColor = have ? Color.FromArgb(90, 90, 96) : link;
             it.SubItems[MColRemove].ForeColor = have ? Color.FromArgb(190, 130, 130)
                                                      : Color.FromArgb(90, 90, 96);
@@ -8921,6 +9148,7 @@ namespace ABeautifulPotatoLauncher
             it.SubItems[MColId].ForeColor = colour;
             it.SubItems[MColStatus].ForeColor = colour;
             it.SubItems[MColRepair].ForeColor = link;
+            if (stale) it.SubItems[MColRepair].Font = BoldModFont;   // Verify fetches the update
             it.SubItems[MColSub].ForeColor = have ? Color.FromArgb(90, 90, 96) : link;
             it.SubItems[MColRemove].ForeColor = have ? Color.FromArgb(190, 130, 130) : Color.FromArgb(90, 90, 96);
             it.SubItems[MColInfo].ForeColor = link;
@@ -9831,6 +10059,7 @@ private void Launch(Row srv)
             // the game folder so they resolve. Verified in a real launch.
             var modArgs = new List<string>();
             var loadedKeys = new List<string>();      // for the Mod Manager - see LoadedMods
+            var loadedFolders = new List<KeyValuePair<string, string>>();   // for DoubleAddons
             foreach (var m in mods)
             {
                 // The player may have turned this mod off, or pointed it at a
@@ -9876,12 +10105,22 @@ private void Launch(Row srv)
                 else
                 {
                     source = SteamWorkshop.ItemPath(steam, m.WorkshopId);
+
+                    // The version date DayZ compares with the server's - see
+                    // SteamWorkshop.RefreshMetaTimestamp.
+                    DateTime was, now;
+                    if (SteamWorkshop.RefreshMetaTimestamp(steam, m.WorkshopId, out was, out now))
+                        Log("  [date]    " + m.Name + " - its meta.cpp said "
+                            + (was == DateTime.MinValue ? "nothing" : was.ToLocalTime().ToString("d MMM yyyy"))
+                            + "; set to " + now.ToLocalTime().ToString("d MMM yyyy HH:mm")
+                            + ", the copy Steam installed, so the server sees the right version.");
                 }
 
                 // Local mods have no id to name a link after, so the mod's own
                 // name is used - it is unique within a server's list.
                 string linkName = m.IsLocal ? SafeLinkName(m.BareName) : m.WorkshopId.ToString();
                 modArgs.Add(ModArg(gameDir, linkName, source));
+                loadedFolders.Add(new KeyValuePair<string, string>(m.Name, source));
 
                 loadedKeys.Add(m.IsLocal || source != SteamWorkshop.ItemPath(steam, m.WorkshopId)
                     ? LoadedMods.FolderKey(source) : m.WorkshopId.ToString());
@@ -9890,6 +10129,16 @@ private void Launch(Row srv)
             // Any of them installed without its !Workshop link (by this launcher
             // before it made them, say) gets one now.
             LinkWorkshopMods(steam, mods.Where(m => !m.IsLocal).Select(m => m.WorkshopId));
+
+            // The same add-on in two of them: said here, so a "the server has a
+            // more recent version" kick has its reason in the log. See DoubleAddons.
+            try
+            {
+                foreach (var d in DoubleAddons.Find(loadedFolders))
+                    Log("  [double]  " + d.File + " is in " + string.Join(" and ", d.Mods)
+                        + " - the same add-on loads twice; if the copies differ, DayZ refuses the join.");
+            }
+            catch { }
 
             var args = new List<string>();
             if (modArgs.Count > 0)
@@ -10307,6 +10556,15 @@ private void Launch(Row srv)
             // before it made them, say) gets one now.
             LinkWorkshopMods(steam, mods.Where(m => !m.IsLocal).Select(m => m.WorkshopId));
 
+            // The same add-on in two of them. See DoubleAddons.
+            try
+            {
+                foreach (var d in DoubleAddons.Find(ready.Select(r => new KeyValuePair<string, string>(r.Key.Name, r.Value))))
+                    Log("  [double]  " + d.File + " is in " + string.Join(" and ", d.Mods)
+                        + " - the same add-on loads twice; if the copies differ, DayZ refuses the join.");
+            }
+            catch { }
+
             var args = new List<string>();
             if (modArgs.Count > 0)
             {
@@ -10406,13 +10664,10 @@ private void Launch(Row srv)
 
             if (theirs.Length > 0 && mine.Length > 0 && !Zomboid.SameVersion(theirs, mine))
             {
-                if (MessageBox.Show(
-                        "This server runs Project Zomboid " + theirs + ", and you have " + mine + ".\r\n\r\n"
-                        + "The game will not join a server on a different version. In Steam, "
-                        + "Project Zomboid - Properties - Betas picks which version is installed.\r\n\r\n"
-                        + "Start the game anyway?",
-                        "Different game version", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
-                        MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+                int cmp = Zomboid.CompareVersionsDescending(theirs, mine);     // > 0: the server's is older
+                if (!BuildMismatchDialog.JoinAnyway(this, "Project Zomboid", StreamerMode.Name(srv.Name, srv.Endpoint),
+                        theirs, mine, cmp == 0 ? (bool?)null : cmp > 0,
+                        "In Steam, Project Zomboid - Properties - Betas picks which version is installed."))
                 {
                     Log("Not launching - the versions differ.");
                     return;
@@ -10682,15 +10937,14 @@ private static bool IsRunning(string exeName)
 
             string advice = serverNewer
                 ? "Your game is older than the server. Let Steam update DayZ, then join again."
-                : "The server has not updated to your version yet. Wait for it to update, or join another server.";
+                : LocalServers.IsThisMachine(srv.Host)
+                    ? "This server is on your PC and runs the older build. Update DayZ Server in Steam, restart it, then join again."
+                    : "The server has not updated to your version yet. Wait for it to update, or join another server.";
 
-            return MessageBox.Show(this,
-                       StreamerMode.Name(srv.Name, srv.Endpoint) + "\r\n\r\n"
-                       + "This server runs DayZ " + theirs + ", and you have " + ours + ".\r\n"
-                       + "DayZ will refuse to connect with a version mismatch.\r\n\r\n"
-                       + advice + "\r\n\r\nStart the game anyway?",
-                       "Game version does not match", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
-                       MessageBoxDefaultButton.Button2) == DialogResult.Yes;
+            bool join = BuildMismatchDialog.JoinAnyway(this, "DayZ", StreamerMode.Name(srv.Name, srv.Endpoint),
+                                                       theirs, ours, !serverNewer, advice);
+            Log(join ? "Joining anyway." : "Not launching - the versions differ.");
+            return join;
         }
 
         /// <summary>
@@ -11290,10 +11544,13 @@ private static ServerRules QueryModsChecked(Row row)
         private readonly List<string> _logLines = new List<string>();
         private const int LogLinesKept = 3000;
 
-        private static string LogLineShown(string line)
+        private CheckBox _showSecrets;
+
+        private string LogLineShown(string line)
         {
             // "[12:34:56] *****" - the times still show the launcher is busy.
-            return StreamerMode.On && line.Length > 11 ? line.Substring(0, 11) + StreamerMode.Mask : line;
+            if (StreamerMode.On && line.Length > 11) return line.Substring(0, 11) + StreamerMode.Mask;
+            return _showSecrets != null && _showSecrets.Checked ? line : Secrets.Mask(line);
         }
 
         /// <summary>Redraws the log box from the lines kept - after streamer mode changes.</summary>
@@ -11318,7 +11575,8 @@ private static ServerRules QueryModsChecked(Row row)
 
             try
             {
-                File.AppendAllText(Program.LogFile, "[" + time + "] " + msg + Environment.NewLine);
+                // Never a secret in the file: players attach it to feedback.
+                File.AppendAllText(Program.LogFile, "[" + time + "] " + Secrets.Mask(msg) + Environment.NewLine);
             }
             catch { }
         }

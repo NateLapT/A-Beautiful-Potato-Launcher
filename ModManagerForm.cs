@@ -469,9 +469,11 @@ namespace ABeautifulPotatoLauncher
             edit.Click += (s, e) => EditPreset();
             var delete = MakeButton("DELETE", new Rectangle(372, y, 62, 25), Color.FromArgb(70, 55, 55));
             delete.Click += (s, e) => DeletePreset();
-            top.Controls.AddRange(new Control[] { save, edit, delete });
+            var create = MakeButton("CREATE PRESET", new Rectangle(438, y, 118, 25), Panel2);
+            create.Click += (s, e) => CreatePreset();
+            top.Controls.AddRange(new Control[] { save, edit, delete, create });
 
-            var clear = MakeButton("CLEAR", new Rectangle(448, y, 60, 25), Panel2);
+            var clear = MakeButton("CLEAR", new Rectangle(570, y, 60, 25), Panel2);
             clear.Click += (s, e) =>
             {
                 if (LoadedMods.Count == 0) return;
@@ -519,6 +521,7 @@ namespace ABeautifulPotatoLauncher
             tips.SetToolTip(save, "Saves the ticked mods as a new preset.");
             tips.SetToolTip(edit, "Renames the chosen preset, and can give it the mods ticked now.");
             tips.SetToolTip(delete, "Deletes the chosen preset. No mods are touched.");
+            tips.SetToolTip(create, "Makes a preset from a list of workshop IDs or mod names - e.g. a server's mods, for DayZ Editor.");
             tips.SetToolTip(clear, "Unticks every mod.");
             tips.SetToolTip(start, "Starts DayZ with the ticked mods, at the main menu - no server.");
 
@@ -617,6 +620,7 @@ namespace ABeautifulPotatoLauncher
                                + "Untick it to forget it.";
             }
             else it = new ListViewItem(new[] { "", "", "", "", "", "" });
+            RowBands.Paint(it, i);
             it.StateImageIndex = 1;
             e.Item = it;
         }
@@ -759,6 +763,44 @@ namespace ABeautifulPotatoLauncher
             LoadedMods.EditPreset(old, name, take);
             FillPresets();
             ShowLoadedCount();
+        }
+
+        /// <summary>
+        /// A preset from a pasted list of mods (see CreatePresetDialog). It is
+        /// loaded straight away, and mods not on this PC can be downloaded.
+        /// </summary>
+        private void CreatePreset()
+        {
+            var r = CreatePresetDialog.Show(this, _all, _steam, "");
+            if (r == null) return;
+
+            if (LoadedMods.Presets().Any(p => string.Equals(p.Name, r.Name, StringComparison.OrdinalIgnoreCase))
+                && MessageBox.Show(this, "There is already a preset called \"" + r.Name + "\". Replace it?",
+                       "Replace preset", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+                return;
+
+            LoadedMods.CreatePreset(r.Name, r.Mods.Select(m => m.Key));
+            LoadedMods.ApplyPreset(r.Name);                 // fills the list and the loaded panel
+            _status.Text = "Created the preset \"" + r.Name + "\" with " + r.Mods.Count + " mod(s).";
+
+            var missing = r.Mods.Where(m => m.Id != 0 && !SteamWorkshop.IsInstalled(_steam, m.Id)).ToList();
+            if (missing.Count == 0) return;
+            if (MessageBox.Show(this,
+                    missing.Count + " of the mods in \"" + r.Name + "\" aren't on this PC."
+                    + "\r\n\r\nSubscribe to them and download them now?",
+                    "Download missing mods", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+                return;
+            if (!EnsureSteam()) return;
+
+            using (var dl = new ModDownloadForm(_steam, _gameDir, missing.Select(m => new Mod(m.Name, m.Id)).ToArray()))
+                dl.ShowDialog(this);
+
+            // New folders: every cached answer about them is wrong (see InstallById).
+            SteamWorkshop.ForgetItemPaths();
+            ModIndex.Invalidate();
+            var main = MainForm.Active;
+            if (main != null) main.ForgetModTimeChecks();
+            Rescan();
         }
 
         private void DeletePreset()
@@ -931,11 +973,15 @@ namespace ABeautifulPotatoLauncher
             }
             var m = _shown[e.ItemIndex];
             var it = MakeRow(m, true);
+            RowBands.Paint(it, e.ItemIndex);          // banded like the server list
             // The state image is set outright: a new item's is "none", so an
             // unticked row drew no box at all, only a gap.
             if (WithLoading) it.StateImageIndex = LoadedMods.Contains(m) ? 1 : 0;
             e.Item = it;
         }
+
+        private Font _boldFont;
+        private Font BoldFont { get { return _boldFont ?? (_boldFont = new Font(_list.Font, FontStyle.Bold)); } }
 
         /// <summary>A mod's row, for the library or - without the Repair and Remove cells - the loaded panel.</summary>
         private ListViewItem MakeRow(ModEntry m, bool actions)
@@ -972,6 +1018,8 @@ namespace ABeautifulPotatoLauncher
             {
                 it.SubItems[ColRepair].ForeColor = Link;
                 it.SubItems[ColRemove].ForeColor = Bad;
+                // An update waiting: Repair is the thing to click, so it stands out.
+                if (status == "Needs update" && !m.IsLocal) it.SubItems[ColRepair].Font = BoldFont;
             }
 
             // Hovering a row says why it is in that state. The list already has
