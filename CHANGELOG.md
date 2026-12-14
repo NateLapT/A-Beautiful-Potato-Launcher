@@ -18,6 +18,43 @@ arbitrary until you know what they were measured against.
 
 ## [Unreleased]
 
+## [0.97] - 2026-12-13
+
+### Added
+
+- **Filters are remembered.** The launcher reopens with the filters you last
+  used - map, region, country, mods, game modes, ping, players, game time and
+  the check boxes - as it already does with your tab and search.
+- **Search with "quotes" for whole words.** A name in quotes only matches as
+  a word of its own: "dayone" finds DayOne servers but not DayOneZ, and
+  "#1" finds #1 but not #12. Words without quotes still match anywhere in a
+  name. Hover the search box for a reminder.
+- **Filters in the search box.** Type filters straight into the search box
+  without opening the filters panel: map:krasna, country:US (country:-RU
+  hides one), region:EU, mod:CF, mode:PVE, ping:100, players:20-60 and
+  ip:1.2.3.4. Values with spaces go in quotes - mod:"Community Online
+  Tools" - and a map in quotes must match its whole name. Filters set in
+  the panel show up in the box too, and are the same on every tab; the
+  box's X clears them along with the search.
+- **Search words that are also maps.** Searching for a word that is also a
+  map's name - "krasna" - offers map:krasna at the end of the search box;
+  click it to show only the servers on that map. A plain word still only
+  searches server names, so servers named after a map on other maps aren't
+  lost.
+
+### Changed
+
+- **APPLY NOW closes the filters.** It applies the filters and hides the
+  filters panel, so the filtered list has the room.
+
+### Fixed
+
+- **Servers missing on big hosts.** Hundreds of servers at large hosting
+  companies were left out of the list and could not be found with SEARCH,
+  even by their exact address - KarmaKrew's Krasna servers among them.
+- **Servers with 200 slots.** Real servers running more than 179 slots, up
+  to 254, now show in the list - ReArmed's 200-slot servers among them.
+
 ## [0.96] - 2026-12-09
 
 ### Added

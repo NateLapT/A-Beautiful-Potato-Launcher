@@ -1151,6 +1151,7 @@ namespace ABeautifulPotatoLauncher
             _filters.RelayHasMods = srv => { var m = _relayModMatches; return m != null && m.Contains(srv.Endpoint); };
             _filters.RelayClaimsModes = srv => { var m = _relayModeMatches; return m != null && m.Contains(srv.Endpoint); };
             _filters.KnownDescription = KnownDescriptionFor;
+            RestoreFilterUi();          // the filters last used - see SaveFilterUi
             PaintFilterToggle();
             UiCursors.ApplyTo(this);
 
@@ -1590,6 +1591,8 @@ namespace ABeautifulPotatoLauncher
             };
             _searchClear.Click += (s, e) =>
             {
+                // Everything in the box, filter terms too: the box shows what is
+                // filtered, so emptying it clears those filters as well.
                 _search.Text = "";
                 _search.Focus();
                 ApplyFilters();
@@ -1617,11 +1620,47 @@ namespace ABeautifulPotatoLauncher
                 _searchHint.Visible = empty;
                 _searchClear.Visible = !empty;
 
+                // map:krasna and friends set the filters panel - see SearchQuery.
+                ApplySearchTermsToPanel();
+                UpdateMapHint();
+
                 _typeTimer.Stop();
                 _typeTimer.Start();
             };
             searchArea.Controls.Add(_searchHint);
             _searchHint.BringToFront();
+
+            // Quotes and filter terms are easy to miss without being told -
+            // see SearchTerms and SearchQuery.
+            var searchTip = new ToolTip { AutoPopDelay = 30000 };
+            const string searchHelp = "Words match anywhere in a server's name, in any order."
+                + "\r\nPut a name in \"quotes\" to match it as a whole word:"
+                + "\r\n\"dayone\" finds DayOne servers, not DayOneZ."
+                + "\r\n\r\nFilters can be typed here too, and the filters you set show up here:"
+                + "\r\n  map:krasna   map:\"chernarusplus\" (in quotes: the whole map name)"
+                + "\r\n  country:US   country:-RU (hides one)   region:EU,NA"
+                + "\r\n  mod:CF   mod:\"Community Online Tools\"   mode:PVE"
+                + "\r\n  ping:100   players:20-60   players:20+   ip:1.2.3.4";
+            searchTip.SetToolTip(_search, searchHelp);
+            searchTip.SetToolTip(_searchHint, searchHelp);
+
+            // "krasna" is also a map: one click makes it map:krasna. Inside the
+            // box at its right end, beside the X - see UpdateMapHint.
+            _mapHint = new Label
+            {
+                AutoSize = false,
+                ForeColor = Color.FromArgb(255, 200, 90),
+                BackColor = Panel2,
+                TextAlign = ContentAlignment.MiddleRight,
+                Cursor = Cursors.Hand,
+                Tag = "clickable",
+                Visible = false,
+                UseMnemonic = false
+            };
+            _mapHint.Click += (s, e) => TakeMapHint();
+            _mapHintTip = new ToolTip();
+            searchArea.Controls.Add(_mapHint);
+            _mapHint.BringToFront();
 
             _filterToggle = MakeBtn("FILTERS", new Rectangle(4, 4, 92, 25), Panel2);
             _filterToggle.Click += (s, e) => SetFiltersOpen(!_filterPanel.Visible);
@@ -1677,6 +1716,7 @@ namespace ABeautifulPotatoLauncher
                 _searchHint.BringToFront();
                 _filterToggle.BringToFront();
                 apply.BringToFront();
+                UpdateMapHint();            // placed against the box's right end
             };
             searchArea.Resize += layoutSearch;
             searchArea.HandleCreated += layoutSearch;
@@ -2165,7 +2205,7 @@ namespace ABeautifulPotatoLauncher
                 // With a name in the search box, REFRESH is a search too: the
                 // player is looking for that server, so Steam is asked for it
                 // when the list download doesn't have it. See FinishSearch.
-                string typed = _search.Text.Trim();
+                string typed = SearchFree.Trim();      // the name, not map: and the like
                 if (typed.Length > 0 && IsSteamTab(_tab)) RunSteamSearch(true);
                 else RefreshCurrent(true);
                 // The list download never re-asked the selected server, so its
@@ -2282,7 +2322,7 @@ namespace ABeautifulPotatoLauncher
 
             if (!RevealRow(endpoint))
             {
-                _search.Text = endpoint;
+                _search.Text = SearchQuery.Compose(endpoint, PanelTerms());    // the filters stay
                 _searchHint.Visible = false;
                 ApplyFilters();
                 if (!RevealRow(endpoint)) { _revealEndpoint = endpoint; _revealAsked = DateTime.UtcNow; }
@@ -2547,7 +2587,14 @@ namespace ABeautifulPotatoLauncher
             _chkNoPass.CheckedChanged    += (s2, e2) => QueueFilter();
             _chkHideFull.CheckedChanged  += (s2, e2) => QueueFilter();
             _chkHideEmpty.CheckedChanged += (s2, e2) => QueueFilter();
-            _chkHideFakes.CheckedChanged += (s2, e2) => QueueFilter();
+            _chkHideFakes.CheckedChanged += (s2, e2) =>
+            {
+                QueueFilter();
+                // Unticked: fetch what the service left out, to show it too.
+                // Not while start-up restores it: no window yet, and the first
+                // fetch (once the list is up) reads the box anyway.
+                if (!_chkHideFakes.Checked && !_restoringFilters) FetchFlags(true);
+            };
             p.Controls.Add(_chkNoPass);
             p.Controls.Add(_chkHideFull);
             p.Controls.Add(_chkHideEmpty);
@@ -2555,7 +2602,9 @@ namespace ABeautifulPotatoLauncher
 
             var applyBtn = MakeBtn("APPLY NOW", new Rectangle(rx + 240, 100, 140, 27),
                                    Color.FromArgb(60, 95, 60));
-            applyBtn.Click += (s, e) => ApplyFilters();
+            // Applies, then closes the panel: pressing it means the choosing
+            // is done, and the list it filtered is what the player wants to see.
+            applyBtn.Click += (s, e) => { ApplyFilters(); SetFiltersOpen(false); };
             p.Controls.Add(applyBtn);
 
             var clear = MakeBtn("CLEAR", new Rectangle(rx + 240, 133, 140, 25), Panel2);
@@ -2746,10 +2795,12 @@ namespace ABeautifulPotatoLauncher
             // usually matched nothing and the tab looked empty.
             if (next != _tab)
             {
-                _searchByTab[_tab] = _search.Text;
+                // Only the NAME part is per tab. Filters are shared by every
+                // tab, so their terms (map:krasna ...) stay in the box.
+                _searchByTab[_tab] = SearchFree;
                 string text;
                 _searchByTab.TryGetValue(next, out text);
-                _search.Text = text ?? "";
+                SetSearchTextQuietly(SearchQuery.Compose(text ?? "", PanelTerms()));
                 _searchHint.Visible = _search.Text.Length == 0 && !_search.Focused;
                 _typeTimer.Stop();              // RefreshCurrent below draws it
                 _lastSteamSearch = "\u0000";    // each tab has its own server list
@@ -2772,7 +2823,7 @@ namespace ABeautifulPotatoLauncher
         private void SaveSearches()
         {
             if (_search == null) return;
-            _searchByTab[_tab] = _search.Text;
+            _searchByTab[_tab] = SearchFree;       // the filter terms are saved with the filters
             var d = new Dictionary<int, string>();
             foreach (var kv in _searchByTab) d[(int)kv.Key] = kv.Value;
             ServerStore.SaveSearches(d);
@@ -4198,6 +4249,10 @@ namespace ABeautifulPotatoLauncher
         /// </summary>
         private void AskRelaySearch(bool again = false)
         {
+            // Start-up restoring the saved filters: asked once it is done and
+            // the window is up - see RestoreFilterUi.
+            if (_restoringFilters) return;
+
             string modKey = SearchKey(_filters.RequiredMods);
             string modeKey = SearchKey(_filters.GameModes);
 
@@ -5128,6 +5183,7 @@ namespace ABeautifulPotatoLauncher
         {
             var cache = _cache;
             RecomputeFarms(cache);
+            UpdateMapHint();            // the maps it can offer come from this list
 
             _hiddenFakes = 0;
             _hiddenDefaultNames = 0;
@@ -5139,7 +5195,19 @@ namespace ABeautifulPotatoLauncher
 
             bool lanTab = _tab == Tab.Lan;
             var rows = new List<Row>(cache.Count);
-            foreach (var srv in cache)
+
+            // "Hide fake servers" unticked: everything, including the servers
+            // the service left out of its list for their player or slot count
+            // (Relay.TryHidden). Otherwise a wrong verdict there makes a real
+            // server unfindable, whatever the player ticks.
+            IEnumerable<BrowserServer> source = cache;
+            var hidden = _relayHidden;
+            if (!_filters.HideFakes && !Games.IsZomboid && (_tab == Tab.Official || _tab == Tab.Community) && hidden.Count > 0)
+            {
+                var have = new HashSet<string>(cache.Select(s => s.Endpoint), StringComparer.OrdinalIgnoreCase);
+                source = cache.Concat(hidden.Where(s => !have.Contains(s.Endpoint)));
+            }
+            foreach (var srv in source)
             {
                 // Other games' servers in Zomboid's list - see IsZomboidServer.
                 if (Games.IsZomboid && !Zomboid.IsZomboidServer(srv)) continue;
@@ -5157,9 +5225,10 @@ namespace ABeautifulPotatoLauncher
                     continue;
                 }
 
-                // Judged fake by the service: never shown, whichever list this
-                // is (see _relayFakes) - except a server the player chose.
-                if (!Games.IsZomboid && _relayFakes.Excludes(srv) && !_favourites.Contains(srv.Endpoint)
+                // Judged fake by the service: not shown, whichever list this is
+                // (see _relayFakes) - except a server the player chose, or with
+                // "Hide fake servers" unticked, which means show everything.
+                if (!Games.IsZomboid && _filters.HideFakes && _relayFakes.Excludes(srv) && !_favourites.Contains(srv.Endpoint)
                     && !_allowed.Contains(srv.Host ?? "") && !_allowed.Contains(BrowserFilters.Subnet24(srv.Host)))
                     continue;
 
@@ -5511,6 +5580,15 @@ namespace ABeautifulPotatoLauncher
 
             foreach (var kv in netCount)
             {
+                // DENSITY FIRST, FOR EVERY RULE BELOW. A hosting provider's
+                // /24 is busy too: 172.111.51.x runs 153 real servers on 84
+                // addresses. Its 11 odd slot counts (each hidden on its own
+                // anyway) were enough for the near-full rule to hide all 153,
+                // KarmaKrew and DayOne included. Farms pack 8 to 60 servers
+                // onto each address; see BrowserFilters.FarmServersPerAddress.
+                double perAddress = kv.Value / (double)Math.Max(1, netAddrs[kv.Key].Count);
+                if (perAddress < BrowserFilters.FarmServersPerAddress) continue;
+
                 bool branded = LooksBranded(netNames[kv.Key]);
                 bool sameModSet = netModSets.TryGetValue(kv.Key, out var mods) && mods.Count >= 2 && netNames[kv.Key].Count >= 6 && kv.Value >= 12;
 
@@ -5523,12 +5601,8 @@ namespace ABeautifulPotatoLauncher
                 if (!branded && kv.Value >= BrowserFilters.FarmServersPerSubnet &&
                     netNames[kv.Key].Count >= BrowserFilters.FarmNamesPerSubnet)
                 {
-                    double perAddress = kv.Value / (double)Math.Max(1, netAddrs[kv.Key].Count);
-                    if (perAddress >= BrowserFilters.FarmServersPerAddress)
-                    {
-                        _farmSubnets.Add(kv.Key);
-                        continue;
-                    }
+                    _farmSubnets.Add(kv.Key);
+                    continue;
                 }
 
                 if (!branded && netNearFull.TryGetValue(kv.Key, out var nearFull) && nearFull >= 5 &&
@@ -6581,14 +6655,18 @@ namespace ABeautifulPotatoLauncher
         private const int FlagLevelTrusted = 3;
 
         /// <summary>
-        /// Servers over 127 but under 180 slots approved by a person, by
-        /// "host:port" - real servers running more than 127 (Rearmed runs
-        /// 155). Fetched with the flags. See SlotsApproved.
+        /// Servers over 127 slots the service vouches for, by "host:port" -
+        /// approved by a person, or proved real by their own player list
+        /// (Rearmed runs 200). Fetched with the flags. See SlotsApproved.
         /// </summary>
         private volatile HashSet<string> _slotsApproved = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        /// <summary>The band a server can be approved in: over 127 slots and under 180.</summary>
-        private const int ApprovedSlotsMin = 128, ApprovedSlotsMax = 179;
+        /// <summary>
+        /// The slot counts an approval covers: over 127, under the 255 that
+        /// is always fake. Was 128-179 until Rearmed went to 200 (2026-12-13);
+        /// the service decides which servers, this only bounds it.
+        /// </summary>
+        private const int ApprovedSlotsMin = 128, ApprovedSlotsMax = 254;
 
         /// <summary>
         /// Approved, and still claiming a slot count inside the band. Such a
@@ -6654,8 +6732,18 @@ namespace ABeautifulPotatoLauncher
             _flagsBusy = true;
             _flagsAsked = DateTime.UtcNow;
 
+            // Read here, on the UI thread: the box itself, since the filters
+            // catch up with it only when they are next applied.
+            bool wantHidden = !Games.IsZomboid && _chkHideFakes != null && !_chkHideFakes.Checked;
+
             ThreadPool.QueueUserWorkItem(_ =>
             {
+                List<BrowserServer> hidden = null;
+                if (wantHidden)
+                {
+                    try { hidden = Relay.TryHidden(); }
+                    catch { }
+                }
                 Dictionary<string, int> found = null;
                 HashSet<string> approved = null;
                 try { found = Relay.TryFlags(); }
@@ -6674,7 +6762,15 @@ namespace ABeautifulPotatoLauncher
                     {
                         _flagsBusy = false;
                         if (_closing) return;
+                        // Unticked while this fetch was already under way without it.
+                        if (!wantHidden && !Games.IsZomboid && _chkHideFakes != null && !_chkHideFakes.Checked) FetchFlags(true);
                         if (malware != null) ApplyMalware(malware);
+                        if (hidden != null)
+                        {
+                            _relayHidden = hidden;
+                            if (!_filters.HideFakes && (_tab == Tab.Official || _tab == Tab.Community) && _cache.Count > 0)
+                                RenderFromCache();
+                        }
                         if (fakes != null && !fakes.SameAs(_relayFakes))
                         {
                             _relayFakes = fakes;
@@ -6709,6 +6805,12 @@ namespace ABeautifulPotatoLauncher
         /// taken from Steam while the service is down is screened the same.
         /// </summary>
         private RelayFakes _relayFakes = new RelayFakes();
+
+        /// <summary>
+        /// The servers the service left out of its list (Relay.TryHidden) -
+        /// fetched and shown only while "Hide fake servers" is unticked.
+        /// </summary>
+        private List<BrowserServer> _relayHidden = new List<BrowserServer>();
 
         /// <summary>The current malware list, for the Mod Manager.</summary>
         internal MalwareInfo Malware { get { return _malware; } }
@@ -6912,7 +7014,9 @@ namespace ABeautifulPotatoLauncher
 
         private void ReadFilterUi()
         {
-            string search = _search != null ? _search.Text.Trim() : "";
+            // The name part only: the box's filter terms are already in the
+            // panel's controls (ApplySearchTermsToPanel), read below.
+            string search = SearchFree.Trim();
 
             if (BrowserFilters.LooksLikeAddressSearch(search))
             {
@@ -6929,8 +7033,11 @@ namespace ABeautifulPotatoLauncher
 
             string mapText = _fMap == null ? "" : (_fMap.Text ?? "").Trim();
             if (mapText.Equals("(any map)", StringComparison.OrdinalIgnoreCase)) mapText = "";
+            bool mapQuoted;
+            mapText = SearchQuery.Unquote(mapText, out mapQuoted);     // "krasna": the whole name
             _filters.Map = mapText;
-            _filters.Search = _search?.Text ?? "";
+            _filters.MapWhole = mapQuoted && mapText.Length > 0;
+            _filters.Search = search;
             ReadCountryFilter();
 
             // THE TAB DECIDES. Nothing was setting this, so it sat on Any and
@@ -7024,6 +7131,457 @@ namespace ABeautifulPotatoLauncher
             if (_chkHideFull != null) _chkHideFull.Checked = false;
             if (_chkHideEmpty != null) _chkHideEmpty.Checked = false;
             if (_chkHideFakes != null) _chkHideFakes.Checked = true;
+
+            // The regions above change no control, so nothing queued a
+            // rewrite for them; the box drops every term here instead.
+            WriteFilterTermsToSearch();
+        }
+
+        // ------------------------------------------- terms in the search box --
+        //
+        // The filters panel and the search box show the same filters: map:krasna,
+        // country:US, mod:CF ... (SearchQuery). Typing or deleting a term sets or
+        // clears its control (ApplySearchTermsToPanel); changing a control writes
+        // its term (WriteFilterTermsToSearch). The panel's controls stay what the
+        // filters are read from (ReadFilterUi); the box is the other way in.
+
+        /// <summary>True while one side is being brought in step with the other, so it is not echoed back.</summary>
+        private bool _syncingSearch;
+
+        /// <summary>The search box's name part - its text with the filter terms taken out.</summary>
+        private string SearchFree
+        {
+            get
+            {
+                if (_search == null) return "";
+                string free;
+                List<SearchQuery.Term> terms;
+                SearchQuery.Parse(_search.Text, out free, out terms);
+                return free;
+            }
+        }
+
+        /// <summary>Sets the box without it setting the panel back - for text built from the panel.</summary>
+        private void SetSearchTextQuietly(string text)
+        {
+            if (_search == null || _search.Text == text) return;
+            _syncingSearch = true;
+            try
+            {
+                _search.Text = text;
+                _search.SelectionStart = _search.Text.Length;
+            }
+            finally { _syncingSearch = false; }
+        }
+
+        /// <summary>The panel's filters as search box terms, in a fixed order.</summary>
+        private List<string> PanelTerms()
+        {
+            var t = new List<string>();
+            if (_filterPanel == null) return t;
+
+            string map = _fMap == null ? "" : (_fMap.Text ?? "").Trim();
+            if (map.Equals("(any map)", StringComparison.OrdinalIgnoreCase)) map = "";
+            bool quoted;
+            map = SearchQuery.Unquote(map, out quoted);
+            if (map.Length > 0) t.Add(SearchQuery.TermText("map", map, quoted));
+
+            string countries = CountryCodes(_fCountry == null ? "" : _fCountry.Text);
+            if (countries.Length > 0) t.Add("country:" + countries);
+
+            var regions = new List<string>();
+            foreach (var r in _regionButtons.Keys)
+            {
+                if (_filters.Regions.Contains(r)) regions.Add(ShortName(r));
+                else if (_filters.HiddenRegions.Contains(r)) regions.Add("-" + ShortName(r));
+            }
+            if (regions.Count > 0) t.Add("region:" + string.Join(",", regions));
+
+            if (_modFilter != null)
+                foreach (string m in _modFilter.Entries) t.Add(SearchQuery.TermText("mod", m, false));
+
+            // "NO KOS" is written NOKOS, so the term needs no quotes.
+            var modes = _modeButtons.Keys.Where(k => _filters.GameModes.Contains(k)).Select(k => k.Replace(" ", "")).ToList();
+            if (modes.Count > 0) t.Add("mode:" + string.Join(",", modes));
+
+            int ping;
+            if (_fPing != null && int.TryParse((_fPing.Text ?? "").Trim(), out ping) && ping > 0) t.Add("ping:" + ping);
+
+            if (_playerRange != null)
+            {
+                string p = SearchQuery.PlayersText(_playerRange.Low, _playerRange.High, BrowserFilters.PlayerCeiling);
+                if (p != null) t.Add("players:" + p);
+            }
+
+            string ip = _fAddr == null ? "" : (_fAddr.Text ?? "").Trim();
+            if (ip.Length > 0) t.Add(SearchQuery.TermText("ip", ip, false));
+            return t;
+        }
+
+        /// <summary>
+        /// The country box's codes as one term value, "US,DE,-RU" - read the way
+        /// ReadCountryFilter reads them, so "US   (2084)" from the dropdown is US.
+        /// </summary>
+        private static string CountryCodes(string text)
+        {
+            text = (text ?? "").Trim();
+            if (text.Length == 0 || text.StartsWith("(any", StringComparison.OrdinalIgnoreCase)) return "";
+            var codes = new List<string>();
+            foreach (string piece in text.Split(',', ';', ' '))
+            {
+                string c = piece.Trim();
+                if (c.Length == 0) continue;
+                bool exclude = c[0] == '-' || c[0] == '!';
+                if (exclude) c = c.Substring(1).Trim();
+                if (c.Length != 2) continue;
+                c = (exclude ? "-" : "") + c.ToUpperInvariant();
+                if (!codes.Contains(c)) codes.Add(c);
+            }
+            return string.Join(",", codes);
+        }
+
+        /// <summary>
+        /// The panel changed: rewrite the box's terms from it, keeping the name
+        /// part. Never while the box itself is setting the panel, and never from
+        /// the typing timer - rewriting what is being typed would move the caret
+        /// and eat a half-typed "map:".
+        /// </summary>
+        private void WriteFilterTermsToSearch()
+        {
+            if (_syncingSearch || _restoringFilters || _search == null || _filterPanel == null) return;
+            SetSearchTextQuietly(SearchQuery.Compose(SearchFree, PanelTerms()));
+            UpdateMapHint();
+        }
+
+        /// <summary>
+        /// The box changed: set every control a term stands for from the terms
+        /// in it. A key with no term clears its control - deleting map:krasna
+        /// clears the map. The last term of a key wins, except mod: (each one
+        /// a mod) and the comma lists of country:, region: and mode:.
+        /// </summary>
+        private void ApplySearchTermsToPanel()
+        {
+            if (_syncingSearch || _restoringFilters || _filterPanel == null || _search == null) return;
+
+            string free;
+            List<SearchQuery.Term> terms;
+            SearchQuery.Parse(_search.Text, out free, out terms);
+            Func<string, List<SearchQuery.Term>> of = k => terms.Where(x => x.Key == k).ToList();
+            Func<string, SearchQuery.Term> last = k => terms.LastOrDefault(x => x.Key == k);
+
+            _syncingSearch = true;
+            try
+            {
+                // map
+                var m = last("map");
+                string mapText = m == null || m.Value.Length == 0 ? "" : (m.Quoted ? "\"" + m.Value + "\"" : m.Value);
+                if (_fMap != null)
+                {
+                    string now = (_fMap.Text ?? "").Trim();
+                    if (now.Equals("(any map)", StringComparison.OrdinalIgnoreCase)) now = "";
+                    if (!string.Equals(now, mapText, StringComparison.Ordinal)) _fMap.Text = mapText;
+                }
+
+                // country - a half-typed code reads as none, so the box is left alone until it is two letters
+                string countries = string.Join(",", of("country").Select(x => x.Value).Where(v => v.Length > 0));
+                if (_fCountry != null && CountryCodes(_fCountry.Text) != CountryCodes(countries))
+                    _fCountry.Text = CountryCodes(countries).Replace(",", ", ");
+
+                // region
+                var shown = new HashSet<WorldRegion>();
+                var hidden = new HashSet<WorldRegion>();
+                foreach (var term in of("region"))
+                    foreach (string piece in term.Value.Split(','))
+                    {
+                        string code = piece.Trim();
+                        bool exclude = code.StartsWith("-") || code.StartsWith("!");
+                        if (exclude) code = code.Substring(1).Trim();
+                        foreach (var r in _regionButtons.Keys)
+                            if (code.Equals(ShortName(r), StringComparison.OrdinalIgnoreCase)
+                                || code.Equals(r.ToString(), StringComparison.OrdinalIgnoreCase))
+                            {
+                                if (exclude) { hidden.Add(r); shown.Remove(r); }
+                                else { shown.Add(r); hidden.Remove(r); }
+                            }
+                    }
+                if (!shown.SetEquals(_filters.Regions) || !hidden.SetEquals(_filters.HiddenRegions))
+                {
+                    _filters.Regions.Clear();
+                    _filters.Regions.UnionWith(shown);
+                    _filters.HiddenRegions.Clear();
+                    _filters.HiddenRegions.UnionWith(hidden);
+                    PaintRegionButtons();
+                }
+
+                // mod - one each; SetEntries does nothing when they are the same
+                if (_modFilter != null)
+                    _modFilter.SetEntries(of("mod").Select(x => x.Value).Where(v => v.Length > 0));
+
+                // mode - PVE,NOKOS; spaces and case do not matter
+                var modes = new HashSet<string>(_filters.GameModes.Comparer);
+                foreach (var term in of("mode"))
+                    foreach (string piece in term.Value.Split(','))
+                    {
+                        string want = piece.Replace(" ", "").Trim();
+                        foreach (string k in _modeButtons.Keys)
+                            if (want.Length > 0 && k.Replace(" ", "").Equals(want, StringComparison.OrdinalIgnoreCase)) modes.Add(k);
+                    }
+                if (!modes.SetEquals(_filters.GameModes))
+                {
+                    _filters.GameModes.Clear();
+                    _filters.GameModes.UnionWith(modes);
+                    PaintGameModeButtons();
+                    AskRelaySearch();
+                }
+
+                // ping - "ping:<100" reads as 100
+                var pt = last("ping");
+                string ping = pt == null ? "" : new string(pt.Value.Where(char.IsDigit).ToArray());
+                if (_fPing != null && (_fPing.Text ?? "").Trim() != ping) _fPing.Text = ping;
+
+                // players
+                if (_playerRange != null)
+                {
+                    int lo = 0, hi = BrowserFilters.PlayerCeiling;
+                    var pl = last("players");
+                    if (pl != null) SearchQuery.TryPlayers(pl.Value, BrowserFilters.PlayerCeiling, out lo, out hi);
+                    if (_playerRange.Low != lo || _playerRange.High != hi) _playerRange.SetRange(lo, hi);
+                }
+
+                // ip
+                var ipt = last("ip");
+                string ip = ipt == null ? "" : ipt.Value;
+                if (_fAddr != null && (_fAddr.Text ?? "").Trim() != ip) _fAddr.Text = ip;
+            }
+            finally { _syncingSearch = false; }
+
+            ReadFilterUi();
+            PaintFilterToggle();
+        }
+
+        // ------------------------------------------------------ map hint --
+        //
+        // A plain word is never read as a map ("outpost" is a map AND part of 19
+        // other servers' names). When one IS the name of a map in the list, a
+        // small "map:outpost?" sits at the box's right end; a click turns the
+        // word into the term.
+
+        private Label _mapHint;
+        private ToolTip _mapHintTip;
+        private string _mapHintWord, _mapHintMap;
+
+        /// <summary>Map names in the current list, by lower case name - rebuilt when the list changes.</summary>
+        private Dictionary<string, string> _mapNames = new Dictionary<string, string>();
+        private object _mapNamesFor;
+        private int _mapNamesCount = -1;
+
+        private Dictionary<string, string> MapNamesInList()
+        {
+            var cache = _cache;
+            if (cache == null) return _mapNames;
+            if (!ReferenceEquals(cache, _mapNamesFor) || cache.Count != _mapNamesCount)
+            {
+                var d = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var srv in cache)
+                {
+                    string m = (srv.Map ?? "").Trim();
+                    if (m.Length >= 3 && !d.ContainsKey(m)) d[m] = m;
+                }
+                _mapNames = d;
+                _mapNamesFor = cache;
+                _mapNamesCount = cache.Count;
+            }
+            return _mapNames;
+        }
+
+        private void UpdateMapHint()
+        {
+            if (_mapHint == null || _search == null) return;
+
+            string word = null, map = null;
+            // Streamer mode hides what is typed; the hint would show it.
+            if (!StreamerMode.On && _search.Text.Length > 0)
+            {
+                string free;
+                List<SearchQuery.Term> terms;
+                SearchQuery.Parse(_search.Text, out free, out terms);
+                if (!terms.Any(t => t.Key == "map"))
+                {
+                    var maps = MapNamesInList();
+                    foreach (string w in BrowserFilters.SearchWords(free))
+                        if (maps.TryGetValue(w, out map)) { word = w; break; }
+                }
+            }
+
+            if (word == null) { _mapHint.Visible = false; return; }
+
+            string text = "map:" + map + "?";
+            int textWidth = TextRenderer.MeasureText(_search.Text, _search.Font).Width;
+            int hintWidth = TextRenderer.MeasureText(text, _mapHint.Font).Width + 6;
+            int right = _search.Right - 24;                       // left of the X
+            if (textWidth + hintWidth + 36 > _search.Width) { _mapHint.Visible = false; return; }
+
+            _mapHintWord = word;
+            _mapHintMap = map;
+            _mapHint.Text = text;
+            _mapHint.Bounds = new Rectangle(right - hintWidth, _search.Top + 2, hintWidth, _search.Height - 4);
+            _mapHintTip.SetToolTip(_mapHint, "\"" + word + "\" is also a map. Click to show only servers on map "
+                                              + map + " (map:" + map + ").\r\nWithout it, \"" + word
+                                              + "\" only searches server names.");
+            _mapHint.Visible = true;
+            _mapHint.BringToFront();
+        }
+
+        /// <summary>The hint was clicked: the word becomes map:word.</summary>
+        private void TakeMapHint()
+        {
+            if (_mapHintWord == null || _search == null) return;
+            var once = new System.Text.RegularExpressions.Regex(
+                "(^|\\s)[\"“”]?" + System.Text.RegularExpressions.Regex.Escape(_mapHintWord) + "[\"“”]?(?=\\s|$)",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            string rest = once.Replace(_search.Text, "", 1).Trim();
+            _search.Text = (rest.Length > 0 ? rest + " " : "") + SearchQuery.TermText("map", _mapHintMap, false);
+            _search.Focus();
+            _search.SelectionStart = _search.Text.Length;
+            ApplyFilters();
+        }
+
+        // ------------------------------------------------- saved filters --
+        //
+        // The filters panel and the game-mode buttons, kept in filters.txt (per
+        // game) so the launcher reopens with the filters the player last used -
+        // as it already does with the tab and the search box. What is saved is
+        // the CONTROLS, not _filters: ReadFilterUi rebuilds _filters from them,
+        // and the tab and search box are saved on their own.
+
+        /// <summary>Between mod names in the "mods" value - a character no name has.</summary>
+        private const char SavedListSep = '\u001f';
+
+        /// <summary>True while RestoreFilterUi fills the controls, so the half-filled panel is not saved.</summary>
+        private bool _restoringFilters;
+
+        private void SaveFilterUi()
+        {
+            if (_restoringFilters || _filterPanel == null) return;
+            var d = new Dictionary<string, string>();
+            d["name"] = _fName != null ? _fName.Text : "";
+            d["address"] = _fAddr != null ? _fAddr.Text : "";
+            d["map"] = _fMap != null ? _fMap.Text : "";
+            d["country"] = _fCountry != null ? _fCountry.Text : "";
+            d["regions"] = string.Join(",", _filters.Regions.Select(r => r.ToString()));
+            d["hiddenRegions"] = string.Join(",", _filters.HiddenRegions.Select(r => r.ToString()));
+            d["mods"] = _modFilter != null ? string.Join(SavedListSep.ToString(), _modFilter.Entries) : "";
+            d["gameModes"] = string.Join(SavedListSep.ToString(), _filters.GameModes);
+            d["ping"] = _fPing != null ? _fPing.Text : "";
+            if (_playerRange != null) d["players"] = _playerRange.Low + "-" + _playerRange.High;
+            if (_timeRange != null) d["time"] = _timeRange.Low + "-" + _timeRange.High;
+            d["third"] = (_segThird != null ? _segThird.SelectedIndex : 0).ToString();
+            d["modsMode"] = (_segMods != null ? _segMods.SelectedIndex : 0).ToString();
+            d["noPassword"] = _chkNoPass != null && _chkNoPass.Checked ? "1" : "0";
+            d["hideFull"] = _chkHideFull != null && _chkHideFull.Checked ? "1" : "0";
+            d["hideEmpty"] = _chkHideEmpty != null && _chkHideEmpty.Checked ? "1" : "0";
+            d["hideFakes"] = _chkHideFakes == null || _chkHideFakes.Checked ? "1" : "0";
+            ServerStore.SaveFilters(d);
+        }
+
+        /// <summary>
+        /// Puts the saved filters back into the controls, at start-up. Any
+        /// value that no longer reads (a region renamed, a range past the
+        /// slider's end) is skipped, leaving that control as built.
+        /// </summary>
+        private void RestoreFilterUi()
+        {
+            var d = ServerStore.LoadFilters();
+            if (d.Count == 0 || _filterPanel == null) return;
+
+            _restoringFilters = true;
+            try
+            {
+                string v;
+                if (_fName != null && d.TryGetValue("name", out v)) _fName.Text = v;
+                if (_fAddr != null && d.TryGetValue("address", out v)) _fAddr.Text = v;
+                if (_fMap != null && d.TryGetValue("map", out v)) _fMap.Text = v;
+                if (_fCountry != null && d.TryGetValue("country", out v)) _fCountry.Text = v;
+                if (_fPing != null && d.TryGetValue("ping", out v)) _fPing.Text = v;
+
+                Action<string, HashSet<WorldRegion>> regions = (key, set) =>
+                {
+                    string list;
+                    if (!d.TryGetValue(key, out list)) return;
+                    set.Clear();
+                    foreach (string part in list.Split(','))
+                    {
+                        WorldRegion r;
+                        if (Enum.TryParse(part.Trim(), out r) && Enum.IsDefined(typeof(WorldRegion), r)) set.Add(r);
+                    }
+                };
+                regions("regions", _filters.Regions);
+                regions("hiddenRegions", _filters.HiddenRegions);
+                _filters.HiddenRegions.ExceptWith(_filters.Regions);
+                PaintRegionButtons();
+
+                if (d.TryGetValue("gameModes", out v) && _modeButtons.Count > 0)
+                {
+                    _filters.GameModes.Clear();
+                    foreach (string m in v.Split(SavedListSep))
+                        if (_modeButtons.ContainsKey(m)) _filters.GameModes.Add(m);
+                    PaintGameModeButtons();
+                }
+
+                if (_modFilter != null && d.TryGetValue("mods", out v))
+                    foreach (string m in v.Split(SavedListSep))
+                        if (m.Trim().Length > 0) _modFilter.Add(m);
+
+                Func<string, int, int, int[]> range = (key, min, max) =>
+                {
+                    string r;
+                    if (!d.TryGetValue(key, out r)) return null;
+                    string[] p = r.Split('-');
+                    int lo, hi;
+                    if (p.Length != 2 || !int.TryParse(p[0], out lo) || !int.TryParse(p[1], out hi)) return null;
+                    if (lo < min || hi > max || lo > hi) return null;
+                    return new[] { lo, hi };
+                };
+                int[] got;
+                if (_playerRange != null && (got = range("players", 0, BrowserFilters.PlayerCeiling)) != null)
+                    _playerRange.SetRange(got[0], got[1]);
+                if (_timeRange != null && (got = range("time", 0, 24)) != null)
+                    _timeRange.SetRange(got[0], got[1]);
+
+                int idx;
+                if (_segThird != null && d.TryGetValue("third", out v) && int.TryParse(v, out idx) && idx >= 0 && idx <= 2)
+                    _segThird.SelectedIndex = idx;
+                if (_segMods != null && d.TryGetValue("modsMode", out v) && int.TryParse(v, out idx) && idx >= 0 && idx <= 2)
+                    _segMods.SelectedIndex = idx;
+
+                if (_chkNoPass != null && d.TryGetValue("noPassword", out v)) _chkNoPass.Checked = v == "1";
+                if (_chkHideFull != null && d.TryGetValue("hideFull", out v)) _chkHideFull.Checked = v == "1";
+                if (_chkHideEmpty != null && d.TryGetValue("hideEmpty", out v)) _chkHideEmpty.Checked = v == "1";
+                if (_chkHideFakes != null && d.TryGetValue("hideFakes", out v)) _chkHideFakes.Checked = v != "0";
+            }
+            finally { _restoringFilters = false; }
+
+            // The restored filters show in the search box as terms.
+            WriteFilterTermsToSearch();
+
+            // The controls' own change events queued a filter pass; it is not
+            // wanted yet - there is no list - and the first render reads the
+            // panel anyway. _filters is brought up to date here instead.
+            _typeTimer.Stop();
+            ReadFilterUi();
+            PaintFilterToggle();
+
+            // The service's answer for restored mods and game modes comes back
+            // through BeginInvoke, which fails without a window - and a failed
+            // ask is never repeated (AskRelay's "asking" marker stays set). So
+            // it is asked once the window exists.
+            if (IsHandleCreated) AskRelaySearch();
+            else
+            {
+                EventHandler once = null;
+                once = (s, e) => { HandleCreated -= once; AskRelaySearch(); };
+                HandleCreated += once;
+            }
         }
 
         /// <summary>
@@ -8047,6 +8605,10 @@ namespace ABeautifulPotatoLauncher
         /// </summary>
         private void QueueFilter()
         {
+            // Every caller is a filters panel control: the box shows its
+            // filters as terms (map:krasna ...). See WriteFilterTermsToSearch.
+            WriteFilterTermsToSearch();
+
             // Reading the panel is a handful of property reads and one small
             // string split - cheap enough to do per keystroke, and it is what
             // lets the button light up as soon as something is typed rather
@@ -8093,6 +8655,7 @@ namespace ABeautifulPotatoLauncher
         {
             _typeTimer.Stop();
             ReadFilterUi();
+            SaveFilterUi();
 
             if (IsSteamTab(_tab)) RenderFromCache();
             else RefreshMine();
@@ -8121,7 +8684,9 @@ namespace ABeautifulPotatoLauncher
             // Show what the cache already has, immediately.
             RenderFromCache();
 
-            string text = _search.Text.Trim();
+            // The name only: Steam knows nothing of map:krasna and the like,
+            // and a box holding only filter terms has no name to ask for.
+            string text = SearchFree.Trim();
             if (text.Length == 0) return;
 
             // The typing timer asks once per text. SEARCH always goes: the
@@ -11648,6 +12213,7 @@ private static ServerRules QueryModsChecked(Row row)
 
             _closing = true;
             SaveSearches();
+            SaveFilterUi();
             _updateTimer.Stop();
             _steamPlayersTimer.Stop();
             ModIndex.Changed -= OnModIndexChanged;

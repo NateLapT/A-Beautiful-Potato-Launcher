@@ -192,6 +192,27 @@ namespace ABeautifulPotatoLauncher
             Raise();
         }
 
+        /// <summary>
+        /// Replaces every entry at once - one EntriesChanged, not one per entry
+        /// (each one asks the server list service a question). For the search
+        /// box's mod: terms; see MainForm.ApplySearchTermsToPanel.
+        /// </summary>
+        public void SetEntries(IEnumerable<string> entries)
+        {
+            var clean = new List<string>();
+            foreach (string e in entries ?? new string[0])
+            {
+                string c = (e ?? "").Trim();
+                if (c.Length > 0 && !clean.Any(x => string.Equals(x, c, StringComparison.OrdinalIgnoreCase))) clean.Add(c);
+            }
+            if (clean.SequenceEqual(_entries, StringComparer.OrdinalIgnoreCase)) return;
+
+            _entries.Clear();
+            _entries.AddRange(clean);
+            _strip.Invalidate();
+            Raise();
+        }
+
         private void Raise()
         {
             var h = EntriesChanged;

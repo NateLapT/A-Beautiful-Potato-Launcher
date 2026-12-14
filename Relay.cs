@@ -494,10 +494,11 @@ namespace ABeautifulPotatoLauncher
         // -------------------------------------------------------- approved --
 
         /// <summary>
-        /// Servers over 127 but under 180 slots that a person has checked and
-        /// approved, by "host:port" - real servers running more than DayZ's
-        /// usual 127, which the slot rule would otherwise hide. From the
-        /// service, or the copy kept last time. Null when there is neither.
+        /// Servers over 127 slots the service vouches for - checked by a
+        /// person, or proved real by their own player list - by "host:port":
+        /// real servers running more than DayZ's usual 127, which the slot
+        /// rule would otherwise hide. From the service, or the copy kept last
+        /// time. Null when there is neither.
         /// </summary>
         public static HashSet<string> TryApproved()
         {
@@ -554,6 +555,33 @@ namespace ABeautifulPotatoLauncher
             }
             catch { return null; }
             return fakes;
+        }
+
+        // ---------------------------------------------------------- hidden --
+
+        /// <summary>
+        /// The servers the service left out of its list for their player or
+        /// slot count, in the list's format - shown only while "Hide fake
+        /// servers" is unticked, when the player asked to see everything. From
+        /// the service; the copy kept last time only while it is recent
+        /// (MaxAge), since player counts go stale. Null when there is neither,
+        /// or this service doesn't publish it yet.
+        /// </summary>
+        public static List<BrowserServer> TryHidden()
+        {
+            string problem;
+            byte[] gz = Download("hidden", out problem);
+            try
+            {
+                string cache = CacheFile("hidden");
+                if (gz == null && File.Exists(cache) && DateTime.UtcNow - File.GetLastWriteTimeUtc(cache) < MaxAge)
+                    gz = File.ReadAllBytes(cache);
+            }
+            catch { }
+            if (gz == null) return null;
+            if (gz.Length == 0) return new List<BrowserServer>();
+            try { return ServerStore.ParseList(Lines(gz), null, false); }
+            catch { return null; }
         }
 
         // --------------------------------------------------------- malware --

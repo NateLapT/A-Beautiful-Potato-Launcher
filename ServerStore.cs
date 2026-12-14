@@ -448,6 +448,41 @@ namespace ABeautifulPotatoLauncher
             catch { }
         }
 
+        // ---- the filters panel ----
+        //
+        // The filters the player last used, so the launcher reopens with them.
+        // "key <TAB> value" lines; MainForm decides what the keys are, and a
+        // key it no longer knows is simply ignored.
+        private static string FiltersFile { get { return Path.Combine(Dir, "filters.txt"); } }
+
+        public static Dictionary<string, string> LoadFilters()
+        {
+            var d = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                if (!File.Exists(FiltersFile)) return d;
+                foreach (string line in File.ReadAllLines(FiltersFile))
+                {
+                    int tab = line.IndexOf('\t');
+                    if (tab > 0) d[line.Substring(0, tab)] = line.Substring(tab + 1);
+                }
+            }
+            catch { }
+            return d;
+        }
+
+        public static void SaveFilters(Dictionary<string, string> filters)
+        {
+            try
+            {
+                var lines = new List<string>();
+                foreach (var kv in filters)
+                    lines.Add(kv.Key + "\t" + (kv.Value ?? "").Replace("\t", " ").Replace("\r", " ").Replace("\n", " "));
+                File.WriteAllLines(FiltersFile, lines);
+            }
+            catch { }
+        }
+
         // ---- remembered server passwords ----
         //
         // One line per server: "host:port <TAB> base64". The base64 is the

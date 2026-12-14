@@ -31,6 +31,9 @@ namespace ABeautifulPotatoLauncher
         public string Name = "";
         public string Address = "";
         public string Map = "";
+
+        /// <summary>The map was given in quotes: the whole name must match, not just part of it.</summary>
+        public bool MapWhole;
         public string Search = "";
         public int MaxPing;                    // 0 = any
         public PlayersMode Players = PlayersMode.Any;
@@ -175,12 +178,17 @@ namespace ABeautifulPotatoLauncher
         // A farm can dodge a per-address rule by spreading over a /24, which is
         // exactly what 91.196.33.x does: 320 servers over 16 addresses under 299
         // names. So subnets are judged too - but on DENSITY, because a genuine
-        // hosting provider also has a busy /24. The newer redirect farms are
-        // clustered enough to show up at the lower end of that density curve,
-        // so the limits are intentionally kept conservative.
+        // hosting provider also has a busy /24. EVERY subnet rule needs it
+        // (see MainForm.RecomputeFarms).
+        //
+        // MEASURED 2026-12-13 over 17,680 cached servers: real hosts run 1.8
+        // to 7 servers per address (172.111.51.x 153 servers on 84 addresses,
+        // 2,990 players; 188.255.171.x 3.2, 1,111 players; Czech and Brazilian
+        // hosts 3 to 7), and the farms 8.5 to 60, nearly all empty. At 3.0
+        // this hid 513 real servers, KarmaKrew and DayOne among them.
         public const int FarmServersPerSubnet = 20;
         public const int FarmNamesPerSubnet = 12;
-        public const double FarmServersPerAddress = 3.0;
+        public const double FarmServersPerAddress = 8.0;
 
         /// <summary>The /24 an address belongs to, e.g. 91.196.33.79 -> 91.196.33</summary>
         public static string Subnet24(string host)
@@ -195,12 +203,14 @@ namespace ABeautifulPotatoLauncher
         {
             var f = new List<KeyValuePair<string, string>>();
 
-            if (!string.IsNullOrEmpty(Name.Trim()))
+            // Quotes are this launcher's (whole words - see SearchTerms), not
+            // Steam's: left out of what Steam is asked.
+            string pattern = string.Join(" ", SearchWords(Name));
+            if (pattern.Length > 0)
             {
                 // Valve's name_match takes shell-style wildcards, but it keeps
                 // the words in order - so ask for the longest word alone and
                 // let Matches check the rest here, in any order.
-                string pattern = Name.Trim();
                 if (!pattern.Contains("*"))
                 {
                     string longest = "";
@@ -543,36 +553,102 @@ namespace ABeautifulPotatoLauncher
 
         private static readonly char[] Spaces = { ' ', '\t' };
 
-        public static string[] SearchWords(string search)
+        // QUOTES MATCH WHOLE WORDS. "dayone" finds "DayOne | Chernarus" but
+        // not "DayOneZ" - a loose match cannot tell those apart, and players
+        // hunting one server of a family asked for it (2026-12-13). A quoted
+        // phrase ("day one") is matched as those words together, in order.
+        // Typographic quotes count too, and an unclosed quote runs to the end,
+        // so the list narrows while the closing one is still being typed.
+        private static readonly char[] Quotes = { '"', '“', '”' };
+
+        /// <summary>One piece of a search: a loose word, or a quoted whole word or phrase.</summary>
+        public struct SearchTerm
         {
-            return (search ?? "").Split(Spaces, System.StringSplitOptions.RemoveEmptyEntries);
+            public string Text;
+            public bool Whole;
         }
 
-        /// <summary>True when every word of the search is somewhere in the name (or the search is empty).</summary>
+        /// <summary>The search split into terms - quoted pieces whole, the rest word by word.</summary>
+        public static List<SearchTerm> SearchTerms(string search)
+        {
+            var terms = new List<SearchTerm>();
+            string s = search ?? "";
+            int i = 0;
+            while (i < s.Length)
+            {
+                int q = s.IndexOfAny(Quotes, i);
+                string loose = q < 0 ? s.Substring(i) : s.Substring(i, q - i);
+                foreach (string w in loose.Split(Spaces, System.StringSplitOptions.RemoveEmptyEntries))
+                    terms.Add(new SearchTerm { Text = w, Whole = false });
+                if (q < 0) break;
+
+                int close = s.IndexOfAny(Quotes, q + 1);
+                string quoted = close < 0 ? s.Substring(q + 1) : s.Substring(q + 1, close - q - 1);
+                string phrase = string.Join(" ", quoted.Split(Spaces, System.StringSplitOptions.RemoveEmptyEntries));
+                if (phrase.Length > 0) terms.Add(new SearchTerm { Text = phrase, Whole = true });
+                i = close < 0 ? s.Length : close + 1;
+            }
+            return terms;
+        }
+
+        /// <summary>The search's words, quotes left out - for Steam's name_match and the exact-match test.</summary>
+        public static string[] SearchWords(string search)
+        {
+            string s = search ?? "";
+            foreach (char q in Quotes) s = s.Replace(q, ' ');
+            return s.Split(Spaces, System.StringSplitOptions.RemoveEmptyEntries);
+        }
+
+        /// <summary>
+        /// The name holds <paramref name="phrase"/> as a word (or words) of its
+        /// own. Where the phrase starts or ends with a letter or digit, the
+        /// name's next character must not be one: "dayone" is in "DayOne |"
+        /// and "[DayOne]", not in "DayOneZ". Spacing in the name is ignored.
+        /// </summary>
+        internal static bool HasWhole(string name, string phrase)
+        {
+            if (phrase.IndexOf(' ') >= 0) name = string.Join(" ", name.Split(Spaces, System.StringSplitOptions.RemoveEmptyEntries));
+            bool edgeStart = char.IsLetterOrDigit(phrase[0]);
+            bool edgeEnd = char.IsLetterOrDigit(phrase[phrase.Length - 1]);
+            int at = 0;
+            while (at <= name.Length - phrase.Length
+                   && (at = name.IndexOf(phrase, at, System.StringComparison.OrdinalIgnoreCase)) >= 0)
+            {
+                int end = at + phrase.Length;
+                bool startOk = !edgeStart || at == 0 || !char.IsLetterOrDigit(name[at - 1]);
+                bool endOk = !edgeEnd || end >= name.Length || !char.IsLetterOrDigit(name[end]);
+                if (startOk && endOk) return true;
+                at++;
+            }
+            return false;
+        }
+
+        /// <summary>True when every term of the search is in the name (or the search is empty).</summary>
         public static bool NameHasEveryWord(string name, string search)
         {
-            string[] words = SearchWords(search);
-            if (words.Length == 0) return true;
+            var terms = SearchTerms(search);
+            if (terms.Count == 0) return true;
             name = name ?? "";
-            foreach (string w in words)
-                if (name.IndexOf(w, System.StringComparison.OrdinalIgnoreCase) < 0) return false;
+            foreach (var t in terms)
+            {
+                if (t.Whole) { if (!HasWhole(name, t.Text)) return false; }
+                else if (name.IndexOf(t.Text, System.StringComparison.OrdinalIgnoreCase) < 0) return false;
+            }
             return true;
         }
 
         /// <summary>
         /// Every searched word is in the name as a word of its own, in any
         /// order: "nightmare" finds "Namalsk Nightmare" but not "Nightmares".
-        /// This is "the list has the server I typed" - see MainForm.FinishSearch.
+        /// A quoted phrase must be there whole. This is "the list has the
+        /// server I typed" - see MainForm.FinishSearch.
         /// </summary>
         public static bool NameHasEveryWholeWord(string name, string search)
         {
-            string[] words = SearchWords(search);
-            if (words.Length == 0 || string.IsNullOrEmpty(name)) return false;
-            foreach (string w in words)
-                if (!System.Text.RegularExpressions.Regex.IsMatch(name,
-                        @"(?<![\p{L}\p{N}])" + System.Text.RegularExpressions.Regex.Escape(w) + @"(?![\p{L}\p{N}])",
-                        System.Text.RegularExpressions.RegexOptions.IgnoreCase))
-                    return false;
+            var terms = SearchTerms(search);
+            if (terms.Count == 0 || string.IsNullOrEmpty(name)) return false;
+            foreach (var t in terms)
+                if (!HasWhole(name, t.Text)) return false;
             return true;
         }
 
@@ -586,7 +662,7 @@ namespace ABeautifulPotatoLauncher
             string[] words = SearchWords(search);
             if (words.Length == 0 || string.IsNullOrEmpty(name)) return false;
             string phrase = string.Join(" ", words);
-            string squeezed = string.Join(" ", SearchWords(name));
+            string squeezed = string.Join(" ", name.Split(Spaces, System.StringSplitOptions.RemoveEmptyEntries));
             if (words.Length == 1) return squeezed.Equals(phrase, System.StringComparison.OrdinalIgnoreCase);
             return squeezed.IndexOf(phrase, System.StringComparison.OrdinalIgnoreCase) >= 0;
         }
@@ -606,8 +682,11 @@ namespace ABeautifulPotatoLauncher
                 s.Endpoint.IndexOf(Address.Trim(), System.StringComparison.OrdinalIgnoreCase) < 0)
                 return false;
 
+            // map:"krasna" (quoted) is the whole map name; map:krasna is any
+            // map holding it - see SearchQuery.
             if (!string.IsNullOrEmpty(Map.Trim()) &&
-                s.Map.IndexOf(Map.Trim(), System.StringComparison.OrdinalIgnoreCase) < 0)
+                (MapWhole ? !HasWhole(s.Map ?? "", Map.Trim())
+                          : (s.Map ?? "").IndexOf(Map.Trim(), System.StringComparison.OrdinalIgnoreCase) < 0))
                 return false;
 
             // A ping of 0 means Steam has not measured it yet, so never hide on it.
@@ -789,6 +868,7 @@ namespace ABeautifulPotatoLauncher
         public void Clear()
         {
             Name = Address = Map = "";
+            MapWhole = false;
             MaxPing = 0;
             Players = PlayersMode.Any;
             GameTime = TimeMode.Any;
