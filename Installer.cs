@@ -132,7 +132,7 @@ namespace ABeautifulPotatoLauncher
                 {
                     Text = (have ? "Installed" : "Installs") + " to:\r\n" + InstallDir + "\r\n\r\n"
                          + "No administrator needed. Updates install themselves from there, and "
-                         + "your settings and favourites are kept.",
+                         + "your settings and favorites are kept.",
                     Bounds = new Rectangle(16, 46, 488, 80),
                     ForeColor = Color.FromArgb(150, 150, 158)
                 });

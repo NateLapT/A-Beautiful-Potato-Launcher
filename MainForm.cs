@@ -256,6 +256,10 @@ namespace ABeautifulPotatoLauncher
             }
             catch (Exception ex) { LogCrash("installer", ex); }
 
+            // Already open (and most likely forgotten, minimized): bring that
+            // one to the front instead of opening a second. See SingleInstance.
+            if (SingleInstance.AnotherIsOpen(Environment.GetCommandLineArgs())) return;
+
             // Streamer mode and capture hiding are in force from the first window.
             StreamerMode.Load();
             StreamerMode.Hook();
@@ -365,6 +369,12 @@ namespace ABeautifulPotatoLauncher
         // ulong to match ServerInfo/A2S; BrowserServer's uint widens into it.
         public ulong AppId;
         public string Tags = "";
+
+        /// <summary>
+        /// The game version the server reported when asked, e.g. "1.30.164446";
+        /// "" until it has been. Steam's list and the relay's do not carry it.
+        /// </summary>
+        public string Version = "";
 
         /// <summary>
         /// Saved by the player, and therefore pinned above everything else in
@@ -552,10 +562,10 @@ namespace ABeautifulPotatoLauncher
         // Column indices. The first two are clickable glyphs - refresh and
         // favourite - and so is the last, the report flag. A ListView cannot
         // host real buttons, so the cells are hit-tested instead.
-        private const int ColRefresh = 0, ColStar = 1, ColName = 2, ColGame = 3,
-                          ColStatus = 4, ColMap = 5, ColCountry = 6, ColPlayers = 7,
-                          ColTime = 8, ColPing = 9, ColMods = 10, ColView = 11,
-                          ColPassword = 12, ColAddress = 13, ColReport = 14;
+        private const int ColRefresh = 0, ColStar = 1, ColName = 2, ColGame = 3, ColBuild = 4,
+                          ColStatus = 5, ColMap = 6, ColCountry = 7, ColPlayers = 8,
+                          ColTime = 9, ColPing = 10, ColMods = 11, ColView = 12,
+                          ColPassword = 13, ColAddress = 14, ColReport = 15;
 
         // Row colours, kept in one place so the list reads consistently:
         //   normal   - listed, and either answered or not yet asked
@@ -816,7 +826,6 @@ namespace ABeautifulPotatoLauncher
 
         /// <summary>Re-asks the servers on screen for ping and players - see OnLiveTick.</summary>
         private readonly System.Windows.Forms.Timer _liveTimer = new System.Windows.Forms.Timer();
-        private int _liveTicks;
         private int _lastTopIndex = -1;
         private int _lastRawCount = -1;
         private int _stableTicks;
@@ -843,6 +852,9 @@ namespace ABeautifulPotatoLauncher
         internal readonly List<FlaggedServer> Flagged = new List<FlaggedServer>();
 
         private readonly HashSet<string> _asked = new HashSet<string>();
+
+        /// <summary>When each server was last sent a query (under _pingLock) - see AskedWithin.</summary>
+        private readonly Dictionary<string, DateTime> _askedAt = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
         private readonly object _modLock = new object();
         /// <summary>
         /// Which server the mod panel is currently displaying, and when that
@@ -1087,6 +1099,7 @@ namespace ABeautifulPotatoLauncher
             // file the launcher and the game write from here on, and it is not
             // otherwise visible at a glance.
             // LauncherWindow shows this as the window's title.
+            // RefreshInstalledBuilds adds the installed DayZ build after the name.
             Text = "A Beautiful Potato Launcher  -  " + Games.Name
                  + (Elevation.Self ? "   (elevated User: Administrator)" : "");
 
@@ -1112,6 +1125,25 @@ namespace ABeautifulPotatoLauncher
             BuildUi();
             Program.Trace("MainForm: BuildUi done");
             HandleCreated += (s, e) => Program.Trace("MainForm: handle created");
+            // The installed DayZ build: in the title, and behind the Build
+            // column's mismatch color. Read again whenever the window is
+            // activated - see RefreshInstalledBuilds.
+            RefreshInstalledBuilds();
+            HandleCreated += (s, e) =>
+            {
+                RefreshInstalledBuilds();
+                var top = TopLevelControl as Form;
+                if (top != null && !ReferenceEquals(top, this))
+                    top.Activated += (s2, e2) =>
+                    {
+                        if (_closing) return;
+                        RefreshInstalledBuilds();
+                        // Back in the launcher: the servers on screen not asked
+                        // in the last few seconds are asked now (nothing was
+                        // sent while it was away - see PingLoop).
+                        AskVisibleNotRecent();
+                    };
+            };
             // Server answers that arrived before there was a window to show
             // them in - see PostLiveDrain.
             HandleCreated += (s, e) => { if (!_liveResults.IsEmpty) PostLiveDrain(); };
@@ -1164,6 +1196,9 @@ namespace ABeautifulPotatoLauncher
             _liveTimer.Interval = LiveEveryMs;
             _liveTimer.Tick += OnLiveTick;
             _liveTimer.Start();
+
+            _hoverTimer.Tick += OnHoverTick;
+            _hoverTimer.Start();
 
             _typeTimer.Interval = 220;
             _typeTimer.Tick += (s, e) => { _typeTimer.Stop(); SaveSearches(); ApplyFilters(); };
@@ -1765,6 +1800,9 @@ namespace ABeautifulPotatoLauncher
             _list.Columns.Add("", 26, HorizontalAlignment.Center);
             _list.Columns.Add("Name", 244);
             _list.Columns.Add(Games.IsZomboid ? "Version" : "Game", 84);
+            // The DayZ build the server runs, known once it has been asked (like
+            // Ping). Zomboid's Game column already is its version.
+            _list.Columns.Add(Games.IsZomboid ? "" : "Build", Games.IsZomboid ? 0 : 84);
             _list.Columns.Add("Status", 62);
             _list.Columns.Add("Map", 106);
             _list.Columns.Add("Country", 58, HorizontalAlignment.Center);
@@ -3176,6 +3214,7 @@ namespace ABeautifulPotatoLauncher
                 row.MaxPlayers = info.MaxPlayers;
                 row.Ping = info.PingMs;
                 row.AppId = info.AppId;
+                if (!string.IsNullOrEmpty(info.Version)) row.Version = info.Version;
                 row.Tags = info.Keywords;
                 row.Password = info.Password;
             }
@@ -3202,7 +3241,8 @@ namespace ABeautifulPotatoLauncher
 
         private void MarkSortedColumn()
         {
-            string[] titles = { "", "", "Name", Games.IsZomboid ? "Version" : "Game", "Status", "Map",
+            string[] titles = { "", "", "Name", Games.IsZomboid ? "Version" : "Game",
+                                Games.IsZomboid ? "" : "Build", "Status", "Map",
                                 "Country", "Players", Games.IsZomboid ? "" : "Time", "Ping", "Mods",
                                 Games.IsZomboid ? "" : "View", "Password", "Address", "" };
             for (int i = 0; i < _list.Columns.Count && i < titles.Length; i++)
@@ -3368,6 +3408,15 @@ namespace ABeautifulPotatoLauncher
                     else
                         byColumn = (a, b) => string.Compare(a.GameLabel, b.GameLabel, StringComparison.OrdinalIgnoreCase);
                     break;
+                case ColBuild:
+                    // As numbers, unknown last: 1.30.164446 is older than 1.30.164484.
+                    byColumn = (a, b) =>
+                    {
+                        long ka = BuildKey(a.Version), kb = BuildKey(b.Version);
+                        if ((ka == 0) != (kb == 0)) return ka == 0 ? 1 : -1;
+                        return ka.CompareTo(kb);
+                    };
+                    break;
                 case ColStatus:
                     byColumn = (a, b) => Rank(a).CompareTo(Rank(b));
                     break;
@@ -3481,7 +3530,9 @@ namespace ABeautifulPotatoLauncher
             {
                 UseItemStyleForSubItems = true,
                 ForeColor = Color.FromArgb(225, 175, 90),
-                BackColor = Ink
+                BackColor = Ink,
+                // Drawn across the whole row, not cut off at the Name column.
+                Tag = FastListView.SpanRow
             };
 
             while (it.SubItems.Count <= ColName) it.SubItems.Add("");
@@ -3593,6 +3644,7 @@ namespace ABeautifulPotatoLauncher
                 fav ? StarOn : StarOff,
                 StreamerMode.Name(row.Name, row.Endpoint),
                 row.GameLabel,
+                Games.IsZomboid ? "" : row.Version,
                 row.StatusText,
                 row.Map,
                 row.Country,
@@ -3626,6 +3678,13 @@ namespace ABeautifulPotatoLauncher
                 : row.AppId == A2S.ExperimentalAppId ? Color.FromArgb(255, 170, 80)
                 : row.AppId == A2S.StableAppId ? Color.FromArgb(110, 220, 140)
                 : body;
+            // The server runs another build than the one installed: DayZ would
+            // turn the player away after loading, so it shows before they try.
+            if (!Games.IsZomboid && BuildDiffersFromInstalled(row))
+            {
+                it.SubItems[ColGame].ForeColor = BuildMismatch;
+                it.SubItems[ColBuild].ForeColor = BuildMismatch;
+            }
             it.SubItems[ColPassword].ForeColor = row.Password
                 ? Color.FromArgb(225, 175, 90) : Color.FromArgb(110, 110, 118);
             HideForStreamer(it, row);
@@ -5255,6 +5314,7 @@ namespace ABeautifulPotatoLauncher
                     QueryPort = srv.QueryPort,
                     Players = srv.Players, MaxPlayers = srv.MaxPlayers, Ping = srv.Ping,
                     AppId = srv.AppId, Tags = srv.Tags, Password = srv.Password,
+                    Version = srv.Build ?? "",
                     Favourite = _favourites.Contains(srv.Endpoint),
                     Exact = BrowserFilters.NameIsExact(srv.Name, _filters.Name)
                 };
@@ -5917,6 +5977,15 @@ namespace ABeautifulPotatoLauncher
         {
             while (!_closing)
             {
+                // NOTHING IS SENT WHILE THE LAUNCHER IS NOT IN FRONT.
+                //
+                // Losing the focus nearly always means the game is starting or
+                // the player went elsewhere, and no server needs asking again
+                // until they come back (2026-12-18). Queued work waits, and
+                // carries on where it stopped once the launcher is in front.
+                // A query already sent still finishes and is kept.
+                if (!LauncherInFront()) { Thread.Sleep(250); continue; }
+
                 Row row = null;
 
                 // Rows the player can SEE are urgent; the rest are filler. The
@@ -5957,6 +6026,7 @@ namespace ABeautifulPotatoLauncher
                     {
                         _pingBusy.Add(row.Endpoint);
                         _asked.Add(row.Endpoint);
+                        _askedAt[row.Endpoint] = DateTime.UtcNow;
                     }
                 }
 
@@ -6258,22 +6328,136 @@ namespace ABeautifulPotatoLauncher
         {
             if (_rows.Count == 0) return;
 
+            // NOTHING IS ASKED WHILE THE LIST IS MOVING. The rows on screen
+            // are asked once it has stood still for a tick (half a second) -
+            // except a list just put up, which is asked straight away. A query
+            // sent before the player scrolled on is never cancelled; only rows
+            // still waiting their turn are dropped, unasked, and are asked when
+            // the list stops on them again.
             int top = _list.TopItem != null ? _list.TopItem.Index : 0;
-            if (top == _lastTopIndex) return;
-            _lastTopIndex = top;
+            if (top != _lastTopIndex)
+            {
+                bool fresh = _lastTopIndex < 0;
+                _lastTopIndex = top;
+                // New rows are in view, so the longest visible name may have changed.
+                FitNameColumn();
+                if (!fresh) { _scrollSettled = false; return; }
+            }
+            else if (_scrollSettled) return;
 
+            _scrollSettled = true;
+            AskVisibleNotRecent();
+        }
+
+        /// <summary>The list is standing still - see OnVisTick. OnLiveTick waits while it is not.</summary>
+        private bool _scrollSettled = true;
+
+        /// <summary>A server asked within this long is not asked again when the list stops or the player comes back.</summary>
+        private static readonly TimeSpan AskedRecently = TimeSpan.FromSeconds(10);
+
+        /// <summary>
+        /// Asks the servers on screen that have not been asked within
+        /// AskedRecently: when scrolling stops, and when the player comes back
+        /// to the launcher.
+        /// </summary>
+        private void AskVisibleNotRecent()
+        {
+            if (_closing || _rows.Count == 0) return;
+            int top = _list.TopItem != null ? _list.TopItem.Index : 0;
             int rowHeight = Math.Max(1, _list.TopItem != null ? _list.TopItem.Bounds.Height : 18);
             int perPage = Math.Max(1, _list.ClientSize.Height / rowHeight);
             int end = Math.Min(_rows.Count, top + perPage + 4);
 
-            var want = new List<Row>(end - top);
-            for (int i = Math.Max(0, top); i < end; i++)
-                if (Pingable(_rows[i])) want.Add(_rows[i]);
-            Enqueue(want, false);
+            var want = new List<Row>(Math.Max(0, end - top));
+            DateTime now = DateTime.UtcNow;
+            lock (_pingLock)
+                for (int i = Math.Max(0, top); i < end; i++)
+                {
+                    var r = _rows[i];
+                    DateTime at;
+                    if (Pingable(r) && !(_askedAt.TryGetValue(r.Endpoint, out at) && now - at < AskedRecently))
+                        want.Add(r);
+                }
+            Enqueue(want, true);
+        }
 
-            // New rows are in view, so the longest visible name may have
-            // changed.
-            FitNameColumn();
+        // ------------------------------------------------ hover refresh --
+
+        /// <summary>Resting the pointer on a server this long asks it again...</summary>
+        private static readonly TimeSpan HoverAfter = TimeSpan.FromSeconds(2);
+
+        /// <summary>...and again this often for as long as it stays there.</summary>
+        private static readonly TimeSpan HoverEvery = TimeSpan.FromSeconds(4);
+
+        private readonly System.Windows.Forms.Timer _hoverTimer = new System.Windows.Forms.Timer { Interval = 500 };
+        private string _hoverEndpoint;
+        private DateTime _hoverSince, _hoverAsked;
+
+        /// <summary>
+        /// The server under the pointer: asked after HoverAfter, then every
+        /// HoverEvery while the pointer stays on it - only while the launcher
+        /// is in front and the list is still. Ping and players only, never the
+        /// mod list (see PingLoop's urgent rows).
+        /// </summary>
+        private void OnHoverTick(object sender, EventArgs e)
+        {
+            Row row = null;
+            if (!_closing && _scrollSettled && _list != null && _list.IsHandleCreated && _list.Visible && LauncherInFront())
+            {
+                var pt = _list.PointToClient(Cursor.Position);
+                if (_list.ClientRectangle.Contains(pt))
+                {
+                    var hit = _list.HitTest(pt);
+                    int index = hit.Item != null ? hit.Item.Index : -1;
+                    var rows = _rows;
+                    if (index >= 0 && index < rows.Count && Pingable(rows[index])) row = rows[index];
+                }
+            }
+
+            string ep = row != null ? row.Endpoint : null;
+            DateTime now = DateTime.UtcNow;
+            if (!string.Equals(ep, _hoverEndpoint, StringComparison.OrdinalIgnoreCase))
+            {
+                _hoverEndpoint = ep;
+                _hoverSince = now;
+                _hoverAsked = DateTime.MinValue;
+                return;
+            }
+            if (row == null || now - _hoverSince < HoverAfter || now - _hoverAsked < HoverEvery) return;
+
+            _hoverAsked = now;
+            lock (_pingLock)
+            {
+                _asked.Remove(row.Endpoint);
+                _pingFirst.RemoveAll(r => r.Endpoint == row.Endpoint);
+                _pingFirst.Add(row);
+            }
+            StartPingPool();
+        }
+
+        // ------------------------------------------------ launcher in front --
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern IntPtr GetForegroundWindow();
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
+
+        private static readonly uint OwnProcessId = (uint)Process.GetCurrentProcess().Id;
+
+        /// <summary>
+        /// The window in front is one of the launcher's own - its main window or
+        /// any dialog it opened. Safe from any thread. False while minimized,
+        /// while the game or another program is in front, and while the screen
+        /// is locked.
+        /// </summary>
+        internal static bool LauncherInFront()
+        {
+            IntPtr h = GetForegroundWindow();
+            if (h == IntPtr.Zero) return false;
+            uint pid;
+            GetWindowThreadProcessId(h, out pid);
+            return pid == OwnProcessId;
         }
 
         // ------------------------------------------- keeping it current --
@@ -6281,21 +6465,18 @@ namespace ABeautifulPotatoLauncher
         /// <summary>How often the rows on screen are re-asked while the launcher is in use.</summary>
         private const int LiveEveryMs = 10000;
 
-        /// <summary>Every this many ticks (30 s) while another window has the focus.</summary>
-        private const int LiveTicksUnfocused = 3;
-
         /// <summary>
         /// A server was asked once, when it first came into view, and its ping
         /// and player count then stood still however long the launcher was
         /// open. This re-asks the rows ON SCREEN - only those, 20 to 40 of them
-        /// - every 10 seconds while the launcher is the active window, and
-        /// every 30 while it is open behind something else. Two small UDP
+        /// - every 10 seconds while the launcher is in front. Two small UDP
         /// packets per server: under 1 KB a second for a full screen.
         ///
-        /// NOT WHILE PLAYING. Most players leave the launcher open behind the
-        /// game, and nothing should be sent from this PC while they play - so
-        /// it stops while the game is running, and while the launcher is
-        /// minimised. It also waits while a list is still arriving or a sweep
+        /// ONLY WHILE THE LAUNCHER IS IN FRONT. Most players leave it open
+        /// behind the game, and nothing should be sent from this PC while they
+        /// play or are elsewhere - so it stops whenever another window is in
+        /// front (2026-12-18; it used to carry on every 30 seconds), and while
+        /// the game is running or the launcher is minimised. It also waits while a list is still arriving or a sweep
         /// is still working through servers, rather than queueing on top.
         /// </summary>
         private void OnLiveTick(object sender, EventArgs e)
@@ -6306,8 +6487,10 @@ namespace ABeautifulPotatoLauncher
             if (_closing || _rows.Count == 0 || !window.Visible || window.WindowState == FormWindowState.Minimized) return;
             if (_pollTimer.Enabled || PingsOutstanding) return;
 
-            bool focused = Form.ActiveForm == window;
-            if (!focused && ++_liveTicks % LiveTicksUnfocused != 0) return;
+            // Only while the launcher is in front - see PingLoop - and not
+            // while the list is moving (OnVisTick asks once it stops).
+            if (!LauncherInFront()) return;
+            if (_visTimer.Enabled && !_scrollSettled) return;
 
             if (IsRunning(Games.IsZomboid ? Zomboid.GameExe : GameExe)) return;
             FetchFlags();
@@ -10336,6 +10519,14 @@ private void Launch(Row srv)
 
             ServerStore.SaveName(_name.Text.Trim());
 
+            // DayZ's crash reporter, left open by an earlier crash, gets in
+            // the way of starting again: force it closed, off the UI thread.
+            DayZCrashReporter.CloseInBackground(msg =>
+            {
+                try { BeginInvoke((Action)(() => Log(msg))); }
+                catch { Program.LogLine(msg); }
+            });
+
             if (IsRunning(GameExe))
             {
                 MessageBox.Show(
@@ -11387,6 +11578,8 @@ private void Launch(Row srv)
             {
                 var psi = new ProcessStartInfo(Application.ExecutablePath)
                 {
+                    // Waits for this copy to close rather than handing back to it.
+                    Arguments = SingleInstance.RestartedSwitch,
                     UseShellExecute = true,          // required for the runas verb
                     Verb = "runas",
                     WorkingDirectory = AppDomain.CurrentDomain.BaseDirectory
@@ -11470,6 +11663,106 @@ private static bool IsRunning(string exeName)
             }
         }
 
+        // ------------------------------------------------ installed builds -----
+
+        /// <summary>Game and Build cells of a server running another build than the one installed.</summary>
+        private static readonly Color BuildMismatch = Color.FromArgb(240, 215, 60);
+
+        /// <summary>
+        /// The installed DayZ_x64.exe version for Stable and Experimental, ""
+        /// when that one is not installed. Read by RefreshInstalledBuilds, not
+        /// while painting: the list asks for every row's colors on each repaint.
+        /// </summary>
+        private string _installedStable = "", _installedExp = "";
+
+        /// <summary>
+        /// Re-reads the installed builds and puts them in the window title. Run
+        /// when the launcher opens and whenever its window is activated, so a
+        /// Steam update made while it was open shows when the player comes
+        /// back. Repaints the list only when a build actually changed.
+        /// </summary>
+        private void RefreshInstalledBuilds()
+        {
+            if (Games.IsZomboid) return;
+            string stable = "", exp = "";
+            try
+            {
+                string steam = FindSteam();
+                stable = InstalledBuild(FindGameDir(steam, A2S.StableAppId));
+                exp = InstalledBuild(FindGameDir(steam, A2S.ExperimentalAppId));
+            }
+            catch { }
+
+            bool changed = stable != _installedStable || exp != _installedExp;
+            _installedStable = stable;
+            _installedExp = exp;
+
+            // "A Beautiful Potato Launcher  -  DayZ 1.30.164484", Experimental's
+            // build after it only when it is not the same one.
+            string title = "A Beautiful Potato Launcher  -  " + Games.Name
+                         + (stable.Length > 0 ? " " + stable : "")
+                         + (exp.Length > 0 && exp != stable ? "   (Experimental " + exp + ")" : "")
+                         + (Elevation.Self ? "   (elevated User: Administrator)" : "");
+            if (Text != title) Text = title;
+            var top = TopLevelControl as Form;
+            if (top != null && !ReferenceEquals(top, this) && top.Text != title) top.Text = title;
+
+            if (changed && _list != null && IsHandleCreated)
+            {
+                _paintItems.Clear();
+                _list.Invalidate();
+            }
+        }
+
+        /// <summary>"1.30.164484" from the game's exe, or "" when it cannot be read.</summary>
+        private static string InstalledBuild(string gameDir)
+        {
+            if (string.IsNullOrEmpty(gameDir)) return "";
+            try
+            {
+                string v = FileVersionInfo.GetVersionInfo(Path.Combine(gameDir, GameExe)).ProductVersion ?? "";
+                int maj, min, build;
+                ParseDayZVersion(v, out maj, out min, out build);
+                if (maj == 0) return "";
+                return maj + "." + min + (build > 0 ? "." + build : "");
+            }
+            catch { return ""; }
+        }
+
+        /// <summary>
+        /// The server has reported its version and it is not the installed
+        /// build of the same game. Nothing known on either side is not a mismatch.
+        /// </summary>
+        private bool BuildDiffersFromInstalled(Row row)
+        {
+            if (string.IsNullOrEmpty(row.Version)) return false;
+            string mine = row.AppId == A2S.ExperimentalAppId ? _installedExp
+                        : row.AppId == A2S.StableAppId ? _installedStable : "";
+            return mine.Length > 0 && BuildsDiffer(row.Version, mine);
+        }
+
+        /// <summary>
+        /// The rule joining goes by (VersionMatchesOrAccepted): major and minor
+        /// must match, and the build number too when both sides have one.
+        /// </summary>
+        internal static bool BuildsDiffer(string serverVersion, string installed)
+        {
+            int sMaj, sMin, sBuild, mMaj, mMin, mBuild;
+            ParseDayZVersion(serverVersion, out sMaj, out sMin, out sBuild);
+            ParseDayZVersion(installed, out mMaj, out mMin, out mBuild);
+            if (sMaj == 0 || mMaj == 0) return false;
+            return sMaj != mMaj || sMin != mMin || (sBuild > 0 && mBuild > 0 && sBuild != mBuild);
+        }
+
+        /// <summary>A version as one sortable number; 0 when there is none.</summary>
+        private static long BuildKey(string version)
+        {
+            int maj, min, build;
+            ParseDayZVersion(version, out maj, out min, out build);
+            if (maj == 0) return 0;
+            return ((long)maj * 1000 + min) * 100000000L + build;
+        }
+
         /// <summary>
         /// Warns, before anything is launched, when the installed game is not
         /// the version the server runs. Returns false when the player chose not
@@ -11490,7 +11783,7 @@ private static bool IsRunning(string exeName)
             string theirs = sMaj + "." + sMin + (sBuild > 0 ? "." + sBuild : "");
             string ours = mMaj + "." + mMin + (mBuild > 0 ? "." + mBuild : "");
 
-            bool differ = sMaj != mMaj || sMin != mMin || (sBuild > 0 && mBuild > 0 && sBuild != mBuild);
+            bool differ = BuildsDiffer(serverVersion, mine);
             if (!differ)
             {
                 Log("Version: " + ours + " - matches the server.");

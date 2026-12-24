@@ -16,7 +16,45 @@ arbitrary until you know what they were measured against.
 
 ---
 
-## [Unreleased]
+## [0.98] - 2026-12-24
+
+### Added
+
+- **Build column.** The server list shows the DayZ build each server runs,
+  next to Game. It comes with the server list, so it is there without
+  checking every server (servers on the LAN, Recent and Favorites tabs fill
+  it in once checked). When a server is not on the build you have
+  installed, its Game and Build cells turn yellow - so you can see before
+  joining that DayZ would turn you away.
+- **One launcher at a time.** Starting the launcher while it is already
+  open - say, forgotten and minimized - brings the open one to the front
+  instead of opening a second window.
+- **DayZ's crash reporter is cleared away.** After a crash, DayZ leaves
+  CrashReporter.exe open, often hidden behind other windows. Joining a
+  server now closes it for you, and closing the launcher brings it to the
+  front and asks whether to close it.
+- **Hover to refresh.** Rest the pointer on a server for 2 seconds and its
+  ping and players are checked again, then every 4 seconds while you stay
+  on it.
+- **Your DayZ build in the title.** The window title shows the installed
+  DayZ build (and Experimental's, when it differs). It updates when you come
+  back to the launcher after Steam updates the game.
+
+### Changed
+
+- **Mod sizes match Steam.** Sizes now count a megabyte the way Steam does,
+  so a mod shows the same size as on its Workshop page (CF: 82.0 MB, where
+  the launcher said 78.2 MB). The mod details show both: **Steam size** and
+  **Actual size**, the size Windows shows.
+- **Servers are checked when you stop scrolling.** The servers on screen
+  are checked once the list stands still, not while it moves. Nothing
+  already asked is lost: scroll back and its answer is there.
+- **Nothing is sent while you're away.** The launcher stops checking
+  servers as soon as it is not the window in front - when the game starts,
+  or you switch to something else - and picks up again when you come back.
+  It used to keep checking every 30 seconds in the background.
+- **The "not configured yet" heading is readable.** It runs across the
+  whole row instead of being cut off at the end of the Name column.
 
 ## [0.97] - 2026-12-13
 

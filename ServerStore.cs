@@ -1242,7 +1242,8 @@ namespace ABeautifulPotatoLauncher
                       .Append(s.AppId).Append('\t')
                       .Append(s.Password ? 1 : 0).Append('\t')
                       .Append(s.Secure ? 1 : 0).Append('\t')
-                      .Append(seen).Append('\n');
+                      .Append(seen).Append('\t')
+                      .Append(Clean(s.Build)).Append('\n');
                 }
                 File.WriteAllText(ListFile(key), sb.ToString(), System.Text.Encoding.UTF8);
             }
@@ -1276,7 +1277,7 @@ namespace ABeautifulPotatoLauncher
         }
 
         /// <summary>
-        /// Reads list lines in the 14-column format SaveList writes - from the
+        /// Reads list lines in the format SaveList writes - 14 columns, and the game version as an optional 15th - from the
         /// saved file, the built-in seed list, or a list downloaded from the
         /// server-list relay (see Relay). Entries older than ListMaxAge are
         /// dropped; <paramref name="seeded"/> stamps undated lines as seen now.
@@ -1314,7 +1315,9 @@ namespace ABeautifulPotatoLauncher
                         Ping = int.Parse(f[9]),
                         AppId = uint.Parse(f[10]),
                         Password = f[11] == "1",
-                        Secure = f[12] == "1"
+                        Secure = f[12] == "1",
+                        // 15th column, when there is one: the game version.
+                        Build = f.Length > 14 ? f[14].Trim() : ""
                     };
                     if (s.Host.Length == 0 || s.Port <= 0) continue;
                     result.Add(s);

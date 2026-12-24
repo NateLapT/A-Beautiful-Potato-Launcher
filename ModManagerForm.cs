@@ -1101,7 +1101,10 @@ namespace ABeautifulPotatoLauncher
                 ? "(unknown)" : m.InstalledAt.ToLocalTime().ToString("dddd d MMMM yyyy, HH:mm"));
             Fact("Last Loaded", m.LastLoaded == DateTime.MinValue
                 ? "never" : m.LastLoaded.ToLocalTime().ToString("dddd d MMMM yyyy, HH:mm"));
-            Fact("File Size", m.SizeBytes < 0 ? "measuring..." : m.SizeText);
+            // Steam's megabytes (as on the Workshop page) and the real ones
+            // (as Windows shows them) - see ByteSize.
+            Fact("Steam size", m.SizeBytes < 0 ? "measuring..." : m.SizeText);
+            Fact("Actual size", m.SizeBytes < 0 ? "measuring..." : m.SizeBytes == 0 ? m.SizeText : ByteSize.Windows(m.SizeBytes));
             Fact("Status", m.Status(_steam));
 
             // NOT a Fact row. A ListView cell is one line, and this explanation

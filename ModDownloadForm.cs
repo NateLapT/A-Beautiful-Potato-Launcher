@@ -734,18 +734,12 @@ namespace ABeautifulPotatoLauncher
 
         private static string Bytes(long n)
         {
-            if (n <= 0) return "";
-            if (n >= 1073741824) return (n / 1073741824.0).ToString("N2") + " GB";
-            if (n >= 1048576) return (n / 1048576.0).ToString("N1") + " MB";
-            if (n >= 1024) return (n / 1024.0).ToString("N0") + " KB";
-            return n + " B";
+            return ByteSize.Steam(n);   // as Steam counts - see ByteSize
         }
 
         private static string Rate(double bytesPerSecond)
         {
-            if (bytesPerSecond < 1024) return "";
-            if (bytesPerSecond >= 1048576) return (bytesPerSecond / 1048576.0).ToString("N1") + " MB/s";
-            return (bytesPerSecond / 1024.0).ToString("N0") + " KB/s";
+            return ByteSize.Rate(bytesPerSecond);
         }
 
         private static string Eta(double seconds)

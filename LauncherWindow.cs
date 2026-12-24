@@ -150,6 +150,11 @@ namespace ABeautifulPotatoLauncher
 
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
+            // DayZ crashed and left its reporter open: show it and offer to
+            // close it, before the launcher goes. See DayZCrashReporter.
+            try { DayZCrashReporter.OfferToCloseOnExit(this, Program.LogLine); }
+            catch { }
+
             if (_content != null) _content.Shutdown();
             RememberWindow();
             base.OnFormClosing(e);

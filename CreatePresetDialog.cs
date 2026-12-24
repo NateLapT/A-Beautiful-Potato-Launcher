@@ -459,9 +459,8 @@ namespace ABeautifulPotatoLauncher
 
         private static string Mb(long bytes)
         {
-            if (bytes < 1024 * 1024) return Math.Max(1, bytes / 1024) + " KB";
-            if (bytes < 1024L * 1024 * 1024) return (bytes / (1024 * 1024)) + " MB";
-            return (bytes / (1024.0 * 1024 * 1024)).ToString("0.0") + " GB";
+            // As Steam counts, like every size in the launcher - see ByteSize.
+            return bytes < 1000 ? "1 KB" : ByteSize.Steam(bytes);
         }
 
         private static Form NewForm(string title, Size size, bool sizable)

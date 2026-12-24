@@ -58,6 +58,13 @@ namespace ABeautifulPotatoLauncher
         public bool Secure;
 
         /// <summary>
+        /// The DayZ game version Steam lists for the server, e.g. "1.30.164446" -
+        /// the relay's 15th column. "" when the list came without it (Steam's
+        /// own lists, an older relay); the server is then asked, as before.
+        /// </summary>
+        public string Build = "";
+
+        /// <summary>
         /// Remembered rather than found: a LAN server joined recently that did
         /// not answer this refresh, listed anyway so it can be picked again.
         /// See ServerStore.LoadLanJoined. Never saved.

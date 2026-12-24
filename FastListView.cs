@@ -212,6 +212,14 @@ namespace ABeautifulPotatoLauncher
                 int[] widths = _widths != null && _widths.Length == Columns.Count ? _widths : ReadColumnWidths();
                 int x = row.left;
                 Color rowBack = BackColor;
+
+                // A spanning row's text runs on past its own column to the end
+                // of the row, so it is drawn after every cell's background.
+                bool span = ReferenceEquals(item.Tag, SpanRow);
+                string spanText = null;
+                RECT spanArea = new RECT();
+                IntPtr spanFont = IntPtr.Zero;
+                Color spanFore = Color.Empty;
                 for (int c = 0; c < widths.Length; c++)
                 {
                     int w = widths[c];
@@ -257,12 +265,32 @@ namespace ABeautifulPotatoLauncher
                         right = cell.right - CellPad,
                         bottom = cell.bottom
                     };
+                    if (span && spanText == null)
+                    {
+                        spanText = text;
+                        spanArea = area;
+                        spanFont = FontHandleFor(style.Font ?? Font);
+                        spanFore = fore;
+                        continue;
+                    }
                     if (area.right <= area.left) continue;
 
                     SelectObject(hdc, FontHandleFor(style.Font ?? Font));
                     SetTextColor(hdc, ColorTranslator.ToWin32(fore));
                     DrawText(hdc, text, text.Length, ref area,
                              align | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
+                }
+
+                if (spanText != null)
+                {
+                    spanArea.right = Math.Min(x, width) - CellPad;
+                    if (spanArea.right > spanArea.left)
+                    {
+                        SelectObject(hdc, spanFont);
+                        SetTextColor(hdc, ColorTranslator.ToWin32(spanFore));
+                        DrawText(hdc, spanText, spanText.Length, ref spanArea,
+                                 DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
+                    }
                 }
 
                 if (active && (state & CDIS_FOCUS) != 0 && ShowFocusCues)
@@ -283,6 +311,13 @@ namespace ABeautifulPotatoLauncher
         /// every other column's text CellPad in.
         /// </summary>
         private const int FirstGap = 4, FirstPad = 6, CellPad = 6;
+
+        /// <summary>
+        /// Set as an item's Tag to make its first text run across the rest of
+        /// the row instead of stopping at its column's edge (the list's notice
+        /// headings).
+        /// </summary>
+        public static readonly object SpanRow = new object();
 
         private int[] _widths;
 

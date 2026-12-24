@@ -199,11 +199,9 @@ namespace ABeautifulPotatoLauncher
         {
             get
             {
+                // Steam's megabytes, as on the Workshop page - see ByteSize.
                 if (SizeBytes < 0) return "";
-                if (SizeBytes >= 1073741824L) return (SizeBytes / 1073741824.0).ToString("N2") + " GB";
-                if (SizeBytes >= 1048576L) return (SizeBytes / 1048576.0).ToString("N1") + " MB";
-                if (SizeBytes >= 1024L) return (SizeBytes / 1024.0).ToString("N0") + " KB";
-                return SizeBytes + " B";
+                return SizeBytes == 0 ? "0 B" : ByteSize.Steam(SizeBytes);
             }
         }
     }

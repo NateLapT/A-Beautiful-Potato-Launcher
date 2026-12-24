@@ -419,7 +419,12 @@ namespace ABeautifulPotatoLauncher
             }
 
             long size = installed ? SteamWorkshop.SizeOnDisk(steamPath, mod.WorkshopId) : 0;
-            if (size > 0) add("File size", (size / 1048576.0).ToString("N1") + " MB");
+            if (size > 0)
+            {
+                // Both counts - see ByteSize.
+                add("Steam size", ByteSize.Steam(size));
+                add("Actual size", ByteSize.Windows(size));
+            }
 
             var state = SteamWorkshop.GetState(mod.WorkshopId);
             TimeSpan behind = steamPath == null
