@@ -16,6 +16,24 @@ arbitrary until you know what they were measured against.
 
 ---
 
+## [Unreleased]
+
+### Added
+
+- **Arrange your favorites.** On the FAVORITES tab, drag a server up or down to
+  put it where you want it. The order is saved and comes back the next time.
+  Until you drag one, the busiest servers are still first. A column heading
+  still sorts the tab: a third click on it goes back to your own order, and
+  dragging is off while a column is sorting, so it can't undo that order.
+
+### Changed
+
+- **Offline favorites are always at the bottom.** Only the servers that are up
+  are sorted; the offline ones sit under them. One that comes back returns to
+  its own place by itself - before, the tab only re-sorted when a server went
+  down. A favorite with a stock name ("DayZ Server") is no longer put under
+  the "not configured yet" heading on this tab.
+
 ## [0.99] - 2026-12-30
 
 ### Added

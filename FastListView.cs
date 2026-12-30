@@ -110,6 +110,52 @@ namespace ABeautifulPotatoLauncher
                 }
             }
             base.WndProc(ref m);
+            if (m.Msg == WM_PAINT && _dropLine >= 0) DrawDropLine();
+        }
+
+        private const int WM_PAINT = 0x000F;
+        private int _dropLine = -1;
+
+        /// <summary>
+        /// While a row is being dragged: the gap it would land in, drawn as a
+        /// line (0 = above the first row). -1 for none.
+        /// </summary>
+        public int DropLine
+        {
+            get { return _dropLine; }
+            set
+            {
+                if (value == _dropLine) return;
+                InvalidateDropLine();
+                _dropLine = value;
+                InvalidateDropLine();
+            }
+        }
+
+        /// <summary>The line's height in the window, or -1 when it is not in view.</summary>
+        private int DropLineY()
+        {
+            int count = VirtualMode ? VirtualListSize : Items.Count;
+            if (_dropLine < 0 || count == 0 || !IsHandleCreated) return -1;
+            bool end = _dropLine >= count;
+            var r = new RECT { left = LVIR_BOUNDS };
+            if (SendMessage(Handle, LVM_GETITEMRECT, new IntPtr(end ? count - 1 : _dropLine), ref r) == IntPtr.Zero) return -1;
+            return end ? r.bottom : r.top;
+        }
+
+        private void InvalidateDropLine()
+        {
+            int y = DropLineY();
+            if (y >= 0) Invalidate(new Rectangle(0, y - 2, ClientSize.Width, 4));
+        }
+
+        private void DrawDropLine()
+        {
+            int y = DropLineY();
+            if (y < 0) return;
+            using (var g = Graphics.FromHwnd(Handle))
+            using (var b = new SolidBrush(Color.FromArgb(235, 200, 90)))
+                g.FillRectangle(b, 0, y - 1, ClientSize.Width, 2);
         }
 
         /// <summary>

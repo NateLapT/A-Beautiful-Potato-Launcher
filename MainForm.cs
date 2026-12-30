@@ -804,7 +804,7 @@ namespace ABeautifulPotatoLauncher
 
         // ---- state ----
         private Tab _tab = Tab.Community;
-        private readonly HashSet<string> _favourites;
+        private readonly FavouriteList _favourites;
         private readonly HashSet<string> _allowed;
         private List<BrowserServer> _browser = new List<BrowserServer>();
         private readonly BrowserFilters _filters = new BrowserFilters();
@@ -853,8 +853,22 @@ namespace ABeautifulPotatoLauncher
         /// <summary>Zomboid servers left on the game's default name, hidden this render.</summary>
         private int _hiddenDefaultNames;
 
-        private int _sortColumn = -1;
-        private bool _sortAscending = true;
+        // Favorites has a sort of its own: a column chosen for the big lists
+        // must not undo the order the player dragged their servers into.
+        private int _listSortColumn = -1, _favSortColumn = -1;
+        private bool _listSortAscending = true, _favSortAscending = true;
+
+        private int _sortColumn
+        {
+            get { return _tab == Tab.Favourites ? _favSortColumn : _listSortColumn; }
+            set { if (_tab == Tab.Favourites) _favSortColumn = value; else _listSortColumn = value; }
+        }
+
+        private bool _sortAscending
+        {
+            get { return _tab == Tab.Favourites ? _favSortAscending : _listSortAscending; }
+            set { if (_tab == Tab.Favourites) _favSortAscending = value; else _listSortAscending = value; }
+        }
 
         internal readonly List<FlaggedServer> Flagged = new List<FlaggedServer>();
 
@@ -988,7 +1002,8 @@ namespace ABeautifulPotatoLauncher
         private bool _steamReady;
 
         // ---- controls ----
-        private ListView _list, _mods;
+        private FastListView _list;
+        private ListView _mods;
 
         /// <summary>Narrows the mod panel to the mods being looked for.</summary>
         private ChipInput _modFind;
@@ -1245,7 +1260,7 @@ namespace ABeautifulPotatoLauncher
             _idleSort.Tick += (s, e) =>
             {
                 _idleSort.Stop();
-                if (PingsOutstanding) { _idleSort.Start(); return; }
+                if (PingsOutstanding || _dragging != null) { _idleSort.Start(); return; }
                 ResortNow(true);
             };
 
@@ -1848,6 +1863,16 @@ namespace ABeautifulPotatoLauncher
             _list.MouseClick += OnListClick;
             _list.MouseDown += OnListMouseDown;
             _list.MouseMove += OnListMouseMove;
+            _list.ItemDrag += OnFavouriteDrag;
+            _list.MouseUp += (s, e) => { if (_dragging != null) EndFavouriteDrag(e.Button == MouseButtons.Left); };
+            _list.KeyDown += (s, e) =>
+            {
+                if (_dragging == null || e.KeyCode != Keys.Escape) return;
+                e.Handled = e.SuppressKeyPress = true;
+                EndFavouriteDrag(false);
+            };
+            _dragScroll.Interval = 80;
+            _dragScroll.Tick += (s, e) => ScrollWhileDragging();
             _list.MouseLeave += (s, e) => { _flagTipShown = null; _flagTip.Hide(_list); };
             _list.ContextMenuStrip = BuildServerMenu();
 
@@ -2872,10 +2897,12 @@ namespace ABeautifulPotatoLauncher
                 _lastSteamSearch = "\u0000";    // each tab has its own server list
             }
 
+            if (_dragging != null) EndFavouriteDrag(false);
             _tab = next;
             ServerStore.SaveTab((int)_tab);
             SaveSearches();
             HighlightTab();
+            MarkSortedColumn();                 // Favorites has its own
             RenderPlayersOnline();              // the queue is per tab
             ReadFilterUi();
             PaintFilterToggle();
@@ -3209,7 +3236,7 @@ namespace ABeautifulPotatoLauncher
 
             if (rows.Count == 0)
             {
-                _status.Text = "No favourites yet - click the star beside a server to save it.";
+                _status.Text = "No favorites yet - click the star beside a server to save it.";
                 return;
             }
 
@@ -3220,7 +3247,8 @@ namespace ABeautifulPotatoLauncher
         private void FinishMine()
         {
             int up = _rows.Count(r => r.Online == true);
-            _status.Text = up + " of " + _rows.Count + " servers online.";
+            _status.Text = up + " of " + _rows.Count + " servers online."
+                         + (_rows.Count > 1 && _favSortColumn < 0 ? "  Drag a server to move it." : "");
         }
 
         private static ServerEntry MakeEntryFromEndpoint(string ep)
@@ -3259,7 +3287,10 @@ namespace ABeautifulPotatoLauncher
             _appendWhileLoading = false;
             if (e.Column == ColReport || e.Column == ColRefresh || e.Column == ColStar) return;
 
-            if (_sortColumn == e.Column) _sortAscending = !_sortAscending;
+            // On Favorites a third click lets go of the column, back to the
+            // player's own order.
+            if (_tab == Tab.Favourites && _sortColumn == e.Column && !_sortAscending) _sortColumn = -1;
+            else if (_sortColumn == e.Column) _sortAscending = !_sortAscending;
             else { _sortColumn = e.Column; _sortAscending = true; }
 
             MarkSortedColumn();
@@ -3496,6 +3527,8 @@ namespace ABeautifulPotatoLauncher
                     break;
             }
 
+            if (_tab == Tab.Favourites) { SortFavourites(rows, byColumn); return; }
+
             // Worked out once per row, not inside the comparison: a sort of
             // 16,000 rows compares about 230,000 times, and Unconfigured's
             // text searches there took 0.66 s of every start-up.
@@ -3541,6 +3574,51 @@ namespace ABeautifulPotatoLauncher
                     if (byPlayers != 0) return byPlayers;
                 }
                 return string.Compare(x.Name, y.Name, StringComparison.OrdinalIgnoreCase);
+            });
+        }
+
+        /// <summary>
+        /// The Favorites tab: servers that are up first, in the order the player
+        /// dragged them into (busiest first until they have), or by the column
+        /// they clicked. Offline ones always go underneath, in their saved
+        /// order whatever the column - there is nothing live to sort them by.
+        ///
+        /// A server that has not answered yet counts as up, so the list does
+        /// not start upside down while the first answers are on their way.
+        /// </summary>
+        private void SortFavourites(List<Row> rows, Comparison<Row> byColumn)
+        {
+            var places = _favourites.Places();
+            Comparison<Row> byPlace = (x, y) =>
+            {
+                int a, b;
+                if (!places.TryGetValue(x.Endpoint, out a)) a = int.MaxValue;
+                if (!places.TryGetValue(y.Endpoint, out b)) b = int.MaxValue;
+                return a.CompareTo(b);
+            };
+            bool ascending = _sortAscending, arranged = _favourites.Arranged;
+
+            rows.Sort((x, y) =>
+            {
+                if (x.Offline != y.Offline) return x.Offline ? 1 : -1;
+                if (x.Offline) return byPlace(x, y);
+
+                if (byColumn != null)
+                {
+                    int c = byColumn(x, y);
+                    if (c != 0) return ascending ? c : -c;
+                }
+                else if (!arranged)
+                {
+                    int c = y.Players.CompareTo(x.Players);
+                    if (c != 0) return c;
+                }
+                if (!arranged)
+                {
+                    int c = string.Compare(x.Name, y.Name, StringComparison.OrdinalIgnoreCase);
+                    if (c != 0) return c;
+                }
+                return byPlace(x, y);
             });
         }
 
@@ -3745,7 +3823,9 @@ namespace ABeautifulPotatoLauncher
         private void SetRows(List<Row> rows, string keepSelected)
         {
             rows = WithoutMalware(rows);
-            rows = WithHeadings(rows);
+            // Not on Favorites: those are servers the player chose, whatever
+            // they are called, and only being offline puts one at the bottom.
+            if (_tab != Tab.Favourites) rows = WithHeadings(rows);
 
             // NOTHING CHANGED, SO CHANGE NOTHING.
             //
@@ -6537,7 +6617,14 @@ namespace ABeautifulPotatoLauncher
         {
             _live[row.Endpoint] = info;
             _checked++;
+
+            // The list may have been rebuilt since this server was asked, and
+            // then the answer belongs to a row that is no longer on screen.
+            int at;
+            Row shown = _rowIndex.TryGetValue(row.Endpoint, out at) && at < _rows.Count ? _rows[at] : row;
+            bool? was = shown.Online;
             Apply(row, info);
+            if (!ReferenceEquals(shown, row)) Apply(shown, info);
 
             // The index is what the player searches, so what the server SAYS
             // about itself has to go back into it. Steam's browser copy of a
@@ -6559,7 +6646,11 @@ namespace ABeautifulPotatoLauncher
             // one, mid-read and mid-click, which is exactly what must not
             // happen. Waiting until nothing is left to check lets the list
             // settle once, when the player has stopped watching rows arrive.
-            if (!info.Online && !_idleSort.Enabled) _idleSort.Start();
+            //
+            // Favorites settles when a server goes down OR comes back, and not
+            // again each time the same dead one fails to answer.
+            bool settle = _tab == Tab.Favourites ? was != info.Online : !info.Online;
+            if (settle && !_idleSort.Enabled) _idleSort.Start();
 
             if (!IsSteamTab(_tab)) FinishMine();
         }
@@ -6915,6 +7006,14 @@ namespace ABeautifulPotatoLauncher
         /// <summary>"Trusted" while the pointer is over a trusted server's flag; nothing for any other cell.</summary>
         private void OnListMouseMove(object sender, MouseEventArgs e)
         {
+            if (_dragging != null)
+            {
+                // Let go somewhere this list never heard about it.
+                if ((MouseButtons & MouseButtons.Left) == 0 && e.Button != MouseButtons.Left) EndFavouriteDrag(false);
+                else ShowDropLine(e.Y);
+                return;
+            }
+
             // Hit-testing a virtual list builds items, so not on every move
             // unless some server is Trusted at all.
             string tip = null;
@@ -7211,6 +7310,113 @@ namespace ABeautifulPotatoLauncher
             if (e.Button != MouseButtons.Right) return;
             var hit = _list.HitTest(e.Location);
             if (hit.Item != null) hit.Item.Selected = true;
+        }
+
+        // --------------------------------------------- arranging favorites ----
+
+        /// <summary>The favorite being dragged, or null.</summary>
+        private string _dragging;
+
+        private readonly System.Windows.Forms.Timer _dragScroll = new System.Windows.Forms.Timer();
+
+        private void OnFavouriteDrag(object sender, ItemDragEventArgs e)
+        {
+            if (_tab != Tab.Favourites || e.Button != MouseButtons.Left) return;
+            var item = e.Item as ListViewItem;
+            int index = item != null ? item.Index : -1;
+            if (index < 0 || index >= _rows.Count || !_favourites.Contains(_rows[index].Endpoint)) return;
+
+            // Dragging in a sorted list would have to replace the order they
+            // made with the column's - so an order they made is left alone.
+            if (_favSortColumn >= 0 && _favourites.Arranged)
+            {
+                _status.Text = "Sorted by a column. Click its heading until the arrow is gone to get your own order back, then drag.";
+                return;
+            }
+
+            _dragging = _rows[index].Endpoint;
+            _list.Capture = true;
+            _list.Cursor = Cursors.SizeNS;
+            _dragScroll.Start();
+        }
+
+        /// <summary>
+        /// The gap (0 = above the first row) nearest to this height. Kept to
+        /// the dragged server's own part of the list: one that is up cannot be
+        /// put among the offline ones, or the other way round, because the next
+        /// sort would only take it back.
+        /// </summary>
+        private int DropGap(int y)
+        {
+            int from;
+            if (_dragging == null || !_rowIndex.TryGetValue(_dragging, out from) || from >= _rows.Count) return -1;
+
+            bool offline = _rows[from].Offline;
+            int first = from, last = from;
+            while (first > 0 && _rows[first - 1].Offline == offline) first--;
+            while (last < _rows.Count - 1 && _rows[last + 1].Offline == offline) last++;
+
+            Rectangle row;
+            try { row = _list.GetItemRect(0); }
+            catch { return -1; }
+            int gap = (int)Math.Round((y - row.Top) / (double)Math.Max(1, row.Height));
+            return Math.Max(first, Math.Min(last + 1, gap));
+        }
+
+        private void ShowDropLine(int y)
+        {
+            _list.DropLine = DropGap(y);
+        }
+
+        private void ScrollWhileDragging()
+        {
+            if (_dragging == null || _rows.Count == 0) { _dragScroll.Stop(); return; }
+            int y = _list.PointToClient(Cursor.Position).Y;
+            var top = _list.TopItem;
+            if (top == null) return;
+            int height = Math.Max(1, top.Bounds.Height), header = top.Bounds.Top;
+
+            int show = -1;
+            if (y < header + height / 2) show = top.Index - 1;
+            else if (y > _list.ClientSize.Height - height / 2)
+                show = top.Index + (_list.ClientSize.Height - header) / height;
+            if (show < 0 || show >= _rows.Count) return;
+
+            try { _list.EnsureVisible(show); } catch { }
+            ShowDropLine(y);
+        }
+
+        private void EndFavouriteDrag(bool drop)
+        {
+            string moved = _dragging;
+            int gap = _list.DropLine;
+            _dragging = null;
+            _dragScroll.Stop();
+            _list.DropLine = -1;
+            _list.Cursor = Cursors.Default;
+            _list.Capture = false;
+            if (drop && moved != null && gap >= 0) DropFavourite(moved, gap);
+        }
+
+        /// <summary>Puts a favorite in the gap it was dropped in, and saves the order.</summary>
+        private void DropFavourite(string endpoint, int gap)
+        {
+            int from;
+            if (!_rowIndex.TryGetValue(endpoint, out from) || gap > _rows.Count) return;
+            if (gap == from || gap == from + 1) return;          // where it already is
+
+            // The first time, what is on screen becomes the player's order.
+            if (!_favourites.Arranged) _favourites.TakeOrder(_rows.Select(r => r.Endpoint));
+            _favSortColumn = -1;
+            MarkSortedColumn();
+
+            // Beside the server it was dropped next to, so offline servers in
+            // between keep their own places.
+            bool after = gap > from;
+            if (!_favourites.MoveBeside(endpoint, _rows[after ? gap - 1 : gap].Endpoint, after)) return;
+
+            ServerStore.SaveFavourites(_favourites);
+            ResortNow(true);
         }
 
         // ------------------------------------------------ filter/search UI ----
@@ -12120,9 +12326,9 @@ private static ServerRules QueryModsChecked(Row row)
             if (save && !_favourites.Contains(row.Endpoint))
             {
                 _favourites.Add(row.Endpoint);
-                ServerStore.SetName(row.Endpoint, row.Name);
+                ServerStore.RememberName(row.Endpoint, row.Name);
                 ServerStore.SaveFavourites(_favourites);
-                Log("Saved " + row.Endpoint + " to favourites.");
+                Log("Saved " + row.Endpoint + " to favorites.");
             }
 
             Log("Direct connect to " + row.Endpoint);
@@ -12194,14 +12400,14 @@ private static ServerRules QueryModsChecked(Row row)
             {
                 _favourites.Remove(row.Endpoint);
                 row.Favourite = false;
-                Log("Removed " + row.Name + " from favourites.");
+                Log("Removed " + row.Name + " from favorites.");
             }
             else
             {
                 _favourites.Add(row.Endpoint);
                 row.Favourite = true;
-                ServerStore.SetName(row.Endpoint, row.Name);
-                Log("Added " + row.Name + " to favourites.");
+                ServerStore.RememberName(row.Endpoint, row.Name);
+                Log("Added " + row.Name + " to favorites.");
             }
             ServerStore.SaveFavourites(_favourites);
             Redraw(row.Endpoint);
@@ -12735,6 +12941,7 @@ private static ServerRules QueryModsChecked(Row row)
             _modRecheck.Stop();
             _saveTimer.Stop();
             _idleSort.Stop();
+            _dragScroll.Stop();
             _modSweepTimer.Stop();
             _modIndexStart.Stop();
             _choicesTimer.Stop();

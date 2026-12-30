@@ -311,7 +311,7 @@ namespace ABeautifulPotatoLauncher
                 });
                 var data = new CheckBox
                 {
-                    Text = "Also delete my settings, favourites and server cache",
+                    Text = "Also delete my settings, favorites and server cache",
                     Bounds = new Rectangle(16, 56, 428, 22),
                     FlatStyle = FlatStyle.Flat
                 };

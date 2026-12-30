@@ -289,14 +289,21 @@ namespace ABeautifulPotatoLauncher
             catch { }
         }
 
-        public static HashSet<string> LoadFavourites()
+        /// <summary>
+        /// First line of the file once the player has arranged the list. Older
+        /// versions skip any line starting with #, so they still read the file.
+        /// </summary>
+        private const string ArrangedMark = "#arranged";
+
+        public static FavouriteList LoadFavourites()
         {
-            var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var set = new FavouriteList();
             try
             {
                 if (!File.Exists(FavouritesFile)) return set;
                 foreach (string line in File.ReadAllLines(FavouritesFile))
                 {
+                    if (line.Trim() == ArrangedMark) set.Arranged = true;
                     if (line.Trim().Length == 0 || line.StartsWith("#")) continue;
                     string[] parts = line.Split('\t');
                     string ep = parts[0].Trim();
@@ -323,11 +330,12 @@ namespace ABeautifulPotatoLauncher
             Names[endpoint] = name;
         }
 
-        public static void SaveFavourites(IEnumerable<string> endpoints)
+        public static void SaveFavourites(FavouriteList endpoints)
         {
             try
             {
                 var lines = new List<string>();
+                if (endpoints.Arranged) lines.Add(ArrangedMark);
                 foreach (string ep in endpoints)
                 {
                     string n;
@@ -336,18 +344,6 @@ namespace ABeautifulPotatoLauncher
                 File.WriteAllLines(FavouritesFile, lines.ToArray());
             }
             catch { }
-        }
-
-        public static void SaveNameFor(string endpoint, string name)
-        {
-            RememberName(endpoint, name);
-            SaveFavourites(Names.Keys);
-        }
-
-        public static void SetName(string endpoint, string name)
-        {
-            RememberName(endpoint, name);
-            SaveFavourites(Names.Keys);
         }
 
         public static Rectangle? LoadWindowBounds()

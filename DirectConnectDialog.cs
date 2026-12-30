@@ -78,7 +78,7 @@ namespace ABeautifulPotatoLauncher
 
                 var chkSave = new CheckBox
                 {
-                    Text = "Save to Favourites",
+                    Text = "Save to Favorites",
                     Bounds = new Rectangle(104, 118, 200, 22),
                     ForeColor = Color.Gainsboro,
                     FlatStyle = FlatStyle.Flat,
