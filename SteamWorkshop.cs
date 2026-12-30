@@ -378,7 +378,7 @@ namespace ABeautifulPotatoLauncher
             //    those is built ONCE; see BuildOddFolderMap.
             var map = OddFolders(steamPath);
             string found;
-            if (map.TryGetValue(id, out found) && Directory.Exists(found)) return found;
+            if (map.TryGetValue(id, out found) && WorkshopLinks.IsLive(found)) return found;
 
             return Path.Combine(WorkshopRoot(steamPath), id.ToString());
         }

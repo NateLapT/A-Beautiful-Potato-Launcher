@@ -33,7 +33,8 @@ namespace ABeautifulPotatoLauncher
         private const int PreviewSize = 128;
         private const int PreviewMax = 640;
 
-        public static void Show(IWin32Window owner, Mod mod, string steamPath)
+        /// <param name="subscribe">Subscribes to the mod; false when it couldn't (and it has said why).</param>
+        public static void Show(IWin32Window owner, Mod mod, string steamPath, Func<bool> subscribe)
         {
             var facts = Gather(mod, steamPath);
 
@@ -82,6 +83,7 @@ namespace ABeautifulPotatoLauncher
                 }
                 Label creatorValue = null;
                 var values = new List<Label>();
+                var byName = new Dictionary<string, Label>();
 
                 int y = 50;
                 foreach (var kv in facts)
@@ -111,6 +113,7 @@ namespace ABeautifulPotatoLauncher
                     tips.SetToolTip(value, kv.Value);
                     f.Controls.Add(value);
                     values.Add(value);
+                    byName[kv.Key] = value;
                     if (kv.Key == CreatorRow) creatorValue = value;
                     y += 23;
                 }
@@ -244,25 +247,103 @@ namespace ABeautifulPotatoLauncher
 
                 // The copy that will really be loaded - the player's choice if
                 // they made one - not always the workshop copy.
-                string folder = ModCopies.InUseFolder(mod, steamPath) ?? ModFolder(mod, steamPath);
+                // Where the mod is now, or null. Asked again and again, since it
+                // may be installed or removed while this window is open. A local
+                // mod is looked up once: finding it can mean a rescan.
+                bool workshopMod = !mod.IsLocal && mod.WorkshopId != 0;
+                string localFolder = workshopMod ? null : ModCopies.InUseFolder(mod, steamPath) ?? ModFolder(mod, steamPath);
+                Func<string> findFolder = () =>
+                {
+                    string at = workshopMod ? ModCopies.InUseFolder(mod, steamPath) : localFolder;
+                    return WorkshopLinks.IsLive(at) ? at : null;
+                };
 
-                // The Workshop copy opens through DayZ's own "@Name" junction
-                // when there is one, not the numeric folder it points to. A
-                // copy the player chose opens where it really is.
-                if (folder != null && mod.WorkshopId != 0 && steamPath != null
-                    && string.Equals(folder, SteamWorkshop.ItemPath(steamPath, mod.WorkshopId), StringComparison.OrdinalIgnoreCase))
-                    folder = WorkshopLinks.LinkFolder(steamPath, mod.WorkshopId) ?? folder;
                 var openFolder = MakeBtn("Explorer", new Rectangle(154, by, 120, 30));
                 openFolder.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
-                openFolder.Enabled = folder != null && Directory.Exists(folder);
+                f.Controls.Add(openFolder);
+
+                // A Workshop mod that isn't here has no folder to open, so the
+                // button subscribes instead, shows the download, and turns into
+                // Explorer once Steam has put the mod in place - and back into
+                // Subscribe if the mod is removed.
+                bool canSubscribe = workshopMod && steamPath != null && subscribe != null;
+                bool here = findFolder() != null;
+                int waitLeft = 0;                    // seconds to go on waiting for Steam to start
+
+                Action showButton = () =>
+                {
+                    bool busy = canSubscribe && SteamWorkshop.IsBusy(mod.WorkshopId);
+                    string text = "Explorer";
+                    bool enabled = here;
+                    if (!here && canSubscribe)
+                    {
+                        if (busy || waitLeft > 0)
+                        {
+                            long done, total;
+                            text = busy && SteamWorkshop.TryGetProgress(mod.WorkshopId, out done, out total)
+                                ? "Downloading " + Math.Min(100, done * 100 / total) + "%"
+                                : "Downloading...";
+                        }
+                        else { text = "Subscribe"; enabled = true; }
+                    }
+                    if (openFolder.Text != text) openFolder.Text = text;
+                    if (openFolder.Enabled != enabled) openFolder.Enabled = enabled;
+                };
+
+                Action check = () =>
+                {
+                    bool now = findFolder() != null;
+                    if (now != here)
+                    {
+                        here = now;
+                        waitLeft = 0;
+                        var fresh = Gather(mod, steamPath).ToDictionary(kv => kv.Key, kv => kv.Value);
+                        foreach (var row in byName)
+                        {
+                            if (row.Key == CreatorRow) continue;
+                            string text;
+                            if (!fresh.TryGetValue(row.Key, out text)) text = "(not installed)";
+                            row.Value.Text = text;
+                            tips.SetToolTip(row.Value, text);
+                        }
+                    }
+                    showButton();
+                };
+                showButton();
+
+                var watch = new System.Windows.Forms.Timer { Interval = 1000 };
+                watch.Tick += (s, e) => { if (waitLeft > 0) waitLeft--; check(); };
+                watch.Start();
+                f.FormClosed += (s, e) => watch.Dispose();
+
                 openFolder.Click += (s, e) =>
                 {
+                    bool was = here;
+                    check();
+                    if (here != was) return;         // it just changed: the button now says what it does
+
+                    if (!here)
+                    {
+                        if (canSubscribe && subscribe()) { waitLeft = 30; showButton(); }
+                        return;
+                    }
+                    string folder = findFolder();
+                    if (folder == null) return;
+
+                    // The Workshop copy opens through DayZ's own "@Name" junction
+                    // when there is one, not the numeric folder it points to. A
+                    // copy the player chose opens where it really is.
+                    if (workshopMod && steamPath != null
+                        && string.Equals(folder, SteamWorkshop.ItemPath(steamPath, mod.WorkshopId), StringComparison.OrdinalIgnoreCase))
+                    {
+                        string link = WorkshopLinks.LinkFolder(steamPath, mod.WorkshopId);
+                        if (WorkshopLinks.IsLive(link)) folder = link;
+                    }
                     // GetFullPath, always: explorer cannot read a path with
                     // forward slashes in it and quietly opens Documents instead.
                     try { Process.Start("explorer.exe", Quote(Path.GetFullPath(folder))); }
                     catch { }
                 };
-                f.Controls.Add(openFolder);
 
                 var edit = MakeBtn("Edit", new Rectangle(282, by, 80, 30));
                 edit.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
@@ -413,7 +494,9 @@ namespace ABeautifulPotatoLauncher
                 TimeSpan lag = SteamWorkshop.StaleBy(steamPath, mod.WorkshopId);
 
                 string verdict;
-                if (lag > TimeSpan.Zero)
+                if (!installed)
+                    verdict = "(not installed)";
+                else if (lag > TimeSpan.Zero)
                     verdict = "OUT OF DATE by " + Age(lag) + " - will update before joining";
                 else if (local > DateTime.MinValue
                          && published - local > SteamWorkshop.StaleTolerance)
@@ -440,7 +523,7 @@ namespace ABeautifulPotatoLauncher
             add("Status", DescribeState(state, installed, behind));
 
             AddContent(add, folder);
-            if (folder != null) add("Installed at", folder);
+            if (folder != null) add("Installed at", WorkshopLinks.IsLive(folder) ? folder : "(not installed)");
 
             // The copy joining will really load, when the player picked another.
             var ov = ModOverrides.For(mod);
@@ -497,7 +580,7 @@ namespace ABeautifulPotatoLauncher
 
         private static void AddContent(Action<string, string> add, string folder)
         {
-            if (folder != null && Directory.Exists(folder))
+            if (WorkshopLinks.IsLive(folder))
             {
                 int pbos = SafeCount(folder, "*.pbo");
                 int signs = SafeCount(folder, "*.bisign");

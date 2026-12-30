@@ -10173,7 +10173,7 @@ namespace ABeautifulPotatoLauncher
             foreach (var c in copies)
             {
                 var copy = c;
-                bool exists = !string.IsNullOrEmpty(copy.Folder) && Directory.Exists(copy.Folder);
+                bool exists = WorkshopLinks.IsLive(copy.Folder);
                 add(copy.Label + "   " + copy.Folder, copy.InUse && !off, exists, (s, e) =>
                     ChooseModCopy(mod, new ModOverride { Enabled = true, Folder = copy.IsDefault ? "" : copy.Folder }));
             }
@@ -10292,7 +10292,7 @@ namespace ABeautifulPotatoLauncher
                 }
 
                 // Reads local files, so it works even with Steam shut.
-                ModInfoDialog.Show(Host, mod, FindSteam());
+                ModInfoDialog.Show(Host, mod, FindSteam(), () => SubscribeTo(mod));
                 RepopulateModsFromCache();          // Edit in there may have changed the copy
                 return;
             }
@@ -10323,15 +10323,7 @@ namespace ABeautifulPotatoLauncher
             if (mod.IsLocal || mod.WorkshopId == 0) return;
 
             string steam = FindSteam();
-            string gameDir = AnyGameDir(steam);
-            if (gameDir == null || !SteamWorkshop.TryInit(gameDir, Log))
-            {
-                string why = Elevation.Mismatch();
-                MessageBox.Show(why ?? "Steam is not available, so mods cannot be changed from here.",
-                                why != null ? "Steam cannot be reached" : "Steam not available",
-                                MessageBoxButtons.OK, MessageBoxIcon.Information);
-                return;
-            }
+            if (!SteamReady(steam)) return;
 
             // Steam can't replace or delete files a program holds open - DayZ,
             // or a server here that loads this mod, through a junction or not -
@@ -10353,12 +10345,7 @@ namespace ABeautifulPotatoLauncher
                 }
             }
 
-            if ((col == MColRepair || col == MColSub) && _malware.IsFlagged(mod.WorkshopId, mod.Name))
-            {
-                MessageBox.Show(Host, mod.Name + " is flagged as malware, so the launcher won't download it.",
-                                "Malware mod", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                return;
-            }
+            if (col == MColRepair && RefuseMalware(mod)) return;
 
             if (col == MColRepair)
             {
@@ -10373,9 +10360,7 @@ namespace ABeautifulPotatoLauncher
             }
             else if (col == MColSub)
             {
-                SteamWorkshop.Subscribe(mod.WorkshopId);
-                WatchDownload(mod.WorkshopId);
-                Log("Subscribed to " + mod.Name + " (" + mod.WorkshopId + ").");
+                if (!SubscribeTo(mod)) return;
                 hit.Item.SubItems[MColStatus].Text = "subscribing...";
             }
             else
@@ -10394,6 +10379,45 @@ namespace ABeautifulPotatoLauncher
             hit.Item.SubItems[MColStatus].ForeColor = Color.FromArgb(200, 190, 130);
             _modRecheck.Stop();
             _modRecheck.Start();
+        }
+
+        /// <summary>Whether mods can be changed through Steam now. Says why when they can't.</summary>
+        private bool SteamReady(string steam)
+        {
+            string gameDir = AnyGameDir(steam);
+            if (gameDir != null && SteamWorkshop.TryInit(gameDir, Log)) return true;
+
+            string why = Elevation.Mismatch();
+            MessageBox.Show(why ?? "Steam is not available, so mods cannot be changed from here.",
+                            why != null ? "Steam cannot be reached" : "Steam not available",
+                            MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return false;
+        }
+
+        /// <summary>True, after saying so, when the mod is flagged and must not be downloaded.</summary>
+        private bool RefuseMalware(Mod mod)
+        {
+            if (!_malware.IsFlagged(mod.WorkshopId, mod.Name)) return false;
+            MessageBox.Show(Host, mod.Name + " is flagged as malware, so the launcher won't download it.",
+                            "Malware mod", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return true;
+        }
+
+        /// <summary>
+        /// Subscribes and starts the download - the panel's Sub and the
+        /// Subscribe button in Mod info. False when it didn't happen.
+        /// </summary>
+        private bool SubscribeTo(Mod mod)
+        {
+            if (!SteamReady(FindSteam()) || RefuseMalware(mod)) return false;
+            if (!SteamWorkshop.Subscribe(mod.WorkshopId))
+            {
+                Log("Steam did not accept the subscription to " + mod.Name + " (" + mod.WorkshopId + ").");
+                return false;
+            }
+            WatchDownload(mod.WorkshopId);
+            Log("Subscribed to " + mod.Name + " (" + mod.WorkshopId + ").");
+            return true;
         }
 
         /// <summary>Unsubscribes (see ModRemoval - Steam does the deleting), then redraws the mod panel.</summary>
@@ -10998,6 +11022,7 @@ private void Launch(Row srv)
             if (bePath == null) return;             // the player chose to fix it properly
 
             string full = BeArgs + " -exe " + GameExe + " " + string.Join(" ", args.ToArray());
+            LogLoadOrder(modArgs, loadedFolders.Select(k => k.Value).ToList(), steam);
             Log("");
             Log("Launching through " + BeExe + " so BattlEye attaches:");
             Log("  " + BeExe + " " + full);
@@ -11052,6 +11077,38 @@ private void Launch(Row srv)
             return Junction.TryCreate(Path.Combine(shortRoot, linkName), source)
                 ? "!m\\" + linkName
                 : source;                            // long, but it still works
+        }
+
+        /// <summary>
+        /// Lists the mods about to load, in load order, by their "@Name" folder
+        /// next to the short path the command line uses. The command line
+        /// itself keeps the short paths - see ModArg - which say nothing to
+        /// somebody reading the log.
+        /// </summary>
+        private void LogLoadOrder(List<string> modArgs, List<string> folders, string steam)
+        {
+            if (modArgs.Count == 0) return;
+            Log("");
+            Log("Loading " + modArgs.Count + (modArgs.Count == 1 ? " mod:" : " mods, in this order:"));
+            foreach (string line in LoadOrderLines(modArgs, folders, steam)) Log(line);
+        }
+
+        private static List<string> LoadOrderLines(List<string> modArgs, List<string> folders, string steam)
+        {
+            var names = folders.Select(f => LoadName(f, steam)).ToList();
+            int width = Math.Min(48, names.Count == 0 ? 0 : names.Max(n => n.Length));
+            return modArgs.Select((a, i) => "  " + (i + 1).ToString().PadLeft(3) + "  "
+                                          + names[i].PadRight(width) + "  " + a).ToList();
+        }
+
+        /// <summary>A mod folder's name as DayZ shows it: its junction's when it is a numbered Workshop folder.</summary>
+        private static string LoadName(string folder, string steam)
+        {
+            string leaf = Path.GetFileName((folder ?? "").TrimEnd('\\', '/'));
+            ulong id;
+            if (!ulong.TryParse(leaf, out id)) return leaf;
+            string link = WorkshopLinks.LinkFolder(steam, id);
+            return link == null ? leaf : Path.GetFileName(link);
         }
 
         /// <summary>
@@ -11386,6 +11443,8 @@ private void Launch(Row srv)
             if (bePath == null) return;
 
             string full = BeArgs + " -exe " + GameExe + " " + string.Join(" ", args.ToArray());
+            LogLoadOrder(modArgs, ready.Select(r => r.Value).ToList(), steam);
+            Log("");
             Log("Launching through " + BeExe + ":");
             Log("  " + BeExe + " " + full);
 

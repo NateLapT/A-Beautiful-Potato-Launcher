@@ -1632,7 +1632,8 @@ namespace ABeautifulPotatoLauncher
                 // numeric workshop one - that is where a player expects to land
                 // and what they can recognise once Explorer opens.
                 string target = _selected.DisplayFolder;
-                if (Directory.Exists(target))
+                if (!WorkshopLinks.IsLive(target)) target = _selected.Folder;
+                if (WorkshopLinks.IsLive(target))
                 {
                     // GetFullPath, always - see ModInfoDialog. A mixed-separator
                     // path sends explorer to Documents rather than the mod.

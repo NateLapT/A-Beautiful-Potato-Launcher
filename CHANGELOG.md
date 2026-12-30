@@ -28,7 +28,24 @@ arbitrary until you know what they were measured against.
   and opens the launcher's page on BeautifulPotato.com. The build time moved
   into the version's tooltip.
 
+- **The log names the mods it loads.** Before each launch it lists every mod
+  in load order by its "@Name" folder, next to the short numbered path in the
+  command line. The command line keeps the short paths, so long mod lists still
+  fit.
+
+- **Subscribe from a mod's info.** For a mod that isn't installed, the grayed
+  out Explorer button is now Subscribe. It shows the download's progress and
+  turns into Explorer once the mod is installed.
+
 ### Fixed
+
+- **Explorer no longer tries to open a removed mod.** DayZ's "@Name" junction
+  stays behind when Steam deletes the mod, and it counted as a folder, so
+  Windows complained. In Mod info the button now goes back to Subscribe, also
+  when the mod is removed while the window is open.
+
+- **Mod info no longer calls a missing mod "up to date".** It says "(not
+  installed)", and no longer shows an install folder that doesn't exist.
 
 - **Clicking a mod's name no longer freezes the launcher.** Its list of copies
   was worked out on the window's own thread by opening every PBO of every

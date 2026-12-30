@@ -245,6 +245,20 @@ namespace ABeautifulPotatoLauncher
             return string.IsNullOrEmpty(name) ? null : name.TrimStart('@').Trim();
         }
 
+        /// <summary>
+        /// Whether a folder is really there, with something in it.
+        ///
+        /// Not Directory.Exists: when Steam removes a mod, DayZ's "@Name"
+        /// junction stays behind pointing at nothing, and Directory.Exists
+        /// says yes to it. Explorer then complains that the folder is gone.
+        /// </summary>
+        public static bool IsLive(string folder)
+        {
+            if (string.IsNullOrEmpty(folder)) return false;
+            try { using (var e = Directory.EnumerateFileSystemEntries(folder).GetEnumerator()) return e.MoveNext(); }
+            catch { return false; }
+        }
+
         private static IEnumerable<string> LinkRoots(string steamPath)
         {
             if (string.IsNullOrEmpty(steamPath)) yield break;
