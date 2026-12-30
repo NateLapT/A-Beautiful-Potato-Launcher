@@ -16,7 +16,7 @@ arbitrary until you know what they were measured against.
 
 ---
 
-## [Unreleased]
+## [0.99] - 2026-12-30
 
 ### Added
 

@@ -17,7 +17,7 @@
          [Unreleased] section of CHANGELOG.md under the same number. -->
     <!-- Written and compared like a decimal: 0.55 comes BEFORE 0.6. The
          GitHub release tag must match, with a v: v0.55. See Updater. -->
-    <VersionBase>0.98</VersionBase>
+    <VersionBase>0.99</VersionBase>
 
     <!-- An unpublished build: the footer and the log say "Beta v0.93.1", so a
          test copy is never mistaken for the release. Set to false when cutting
@@ -29,8 +29,8 @@
          update check compares a beta by its VersionBase (see Updater), so a
          beta never counts as newer than the release that follows it. Reset it
          to 0 when cutting a release. -->
-    <Beta>true</Beta>
-    <BetaBuild>8</BetaBuild>
+    <Beta>false</Beta>
+    <BetaBuild>0</BetaBuild>
 
     <Version Condition="'$(Beta)' == 'true' And '$(BetaBuild)' != '0'">$(VersionBase).$(BetaBuild)</Version>
     <Version Condition="'$(Version)' == ''">$(VersionBase)</Version>
