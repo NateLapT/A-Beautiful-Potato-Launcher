@@ -30,6 +30,10 @@ arbitrary until you know what they were measured against.
 
 ### Fixed
 
+- **Closing the install box stops the launcher.** Clicking X (or Esc) on the
+  "Install" / "Update the installed launcher" box used to start the launcher
+  anyway, after a pause. Now only "Run this copy" opens it.
+
 - **The logo opens the launcher's page again.** It led to a "page not found"
   after the page moved on the website. The logo and the Website button now go
   through launcher.beautifulpotato.com, so a future move can't break them.

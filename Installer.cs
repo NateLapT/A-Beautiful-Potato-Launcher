@@ -101,7 +101,8 @@ namespace ABeautifulPotatoLauncher
 
         // ------------------------------------------------------------ offer --
 
-        /// <returns>true when the installed copy has been started.</returns>
+        /// <returns>true when this process should exit: the installed copy has
+        /// been started, or the player closed the box (X or Esc).</returns>
         private static bool Offer(string installedVersion)
         {
             string mine = Program.Version;
@@ -173,7 +174,7 @@ namespace ABeautifulPotatoLauncher
                 {
                     Text = "Run this copy",
                     Bounds = new Rectangle(398, 200, 106, 34),
-                    DialogResult = DialogResult.Cancel,
+                    DialogResult = DialogResult.Ignore,
                     FlatStyle = FlatStyle.Flat,
                     BackColor = Color.FromArgb(55, 55, 60),
                     ForeColor = Color.White
@@ -181,9 +182,15 @@ namespace ABeautifulPotatoLauncher
                 f.Controls.Add(go);
                 f.Controls.Add(skip);
                 f.AcceptButton = go;
-                f.CancelButton = skip;      // the X does the same
+                // The X (or Esc) means "stop": nothing opens. Only "Run this
+                // copy" carries on - a player closing a box like this expects
+                // the launcher not to start anyway (user, 2026-12-30).
+                f.KeyPreview = true;
+                f.KeyDown += (s, e) => { if (e.KeyCode == Keys.Escape) f.DialogResult = DialogResult.Cancel; };
 
-                if (f.ShowDialog() != DialogResult.OK)
+                DialogResult choice = f.ShowDialog();
+                if (choice == DialogResult.Cancel) return true;
+                if (choice != DialogResult.OK)
                 {
                     if (dontAsk.Checked) SetDontAsk();
                     return false;
