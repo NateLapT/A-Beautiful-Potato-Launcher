@@ -29,8 +29,8 @@
          update check compares a beta by its VersionBase (see Updater), so a
          beta never counts as newer than the release that follows it. Reset it
          to 0 when cutting a release. -->
-    <Beta>false</Beta>
-    <BetaBuild>0</BetaBuild>
+    <Beta>true</Beta>
+    <BetaBuild>3</BetaBuild>
 
     <Version Condition="'$(Beta)' == 'true' And '$(BetaBuild)' != '0'">$(VersionBase).$(BetaBuild)</Version>
     <Version Condition="'$(Version)' == ''">$(VersionBase)</Version>
@@ -68,6 +68,7 @@
     <!-- ProtectedData (Windows DPAPI), for remembered server passwords.
          Part of .NET Framework itself. See ServerStore.LoadPassword. -->
     <Reference Include="System.Security" />
+    <Reference Include="System.Management" />
   </ItemGroup>
 
   <ItemGroup>

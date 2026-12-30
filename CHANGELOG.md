@@ -16,6 +16,32 @@ arbitrary until you know what they were measured against.
 
 ---
 
+## [Unreleased]
+
+### Added
+
+- **Close a stuck game from the launcher.** When DayZ (or Project Zomboid)
+  is already running - often a copy stuck in the background after a crash,
+  with no window to close - the warning now offers to close it and carry on
+  joining, instead of sending you to Task Manager.
+- **A Website button.** It sits next to Feedback at the bottom of the window
+  and opens the launcher's page on BeautifulPotato.com. The build time moved
+  into the version's tooltip.
+
+### Fixed
+
+- **The logo opens the launcher's page again.** It led to a "page not found"
+  after the page moved on the website. The logo and the Website button now go
+  through launcher.beautifulpotato.com, so a future move can't break them.
+
+### Beta only
+
+- **Test and film clients are left running.** A beta build does not count a
+  DayZ copy started straight from a script (PowerShell, cmd, bash, Python,
+  Node) or running an offline -mission= as in the way, so joining works while
+  cinematics and tests run hidden in the background. A release still offers
+  to close every copy.
+
 ## [0.98] - 2026-12-24
 
 ### Added

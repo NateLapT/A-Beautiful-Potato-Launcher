@@ -129,7 +129,10 @@ namespace ABeautifulPotatoLauncher
             }
         }
 
-        /// <summary>"v1.0.0 · 2026-09-21 05:10", local time - the footer text. "Beta v1.0.0 · ..." on a test build.</summary>
+        /// <summary>"v1.0.0" or "Beta v1.0.0" - the footer, which links the website where the build time was.</summary>
+        internal static string FooterVersion { get { return (IsBeta ? "Beta v" : "v") + Version; } }
+
+        /// <summary>"v1.0.0 · 2026-09-21 05:10", local time - for the log and the relay. "Beta v1.0.0 · ..." on a test build.</summary>
         internal static string VersionLabel
         {
             get
@@ -589,7 +592,11 @@ namespace ABeautifulPotatoLauncher
         private const int MColName = 0, MColId = 1, MColStatus = 2,
                           MColRepair = 3, MColSub = 4, MColRemove = 5, MColInfo = 6;
 
-        private const string HomeUrl = "https://Launcher.BeautifulPotato.com";
+        // The launcher's page, through the short Launcher.BeautifulPotato.com
+        // forward (a Cloudflare redirect rule). The page has moved on the
+        // website before, which broke every copy that linked it directly;
+        // when it moves again, only the forward needs changing.
+        private const string HomeUrl = "https://launcher.beautifulpotato.com";
         private const string DonateUrl = "https://ko-fi.com/nate_lapt";
 
         private const string GameExe = "DayZ_x64.exe";
@@ -1087,7 +1094,7 @@ namespace ABeautifulPotatoLauncher
 
             _updates = found;
             _versionLabel.ForeColor = UpdateGold;
-            _versionLabel.Text = Program.VersionLabel + "   →  v" + found[0].Version;
+            _versionLabel.Text = Program.FooterVersion + "  →  v" + found[0].Version;
             _versionLabel.Width = TextRenderer.MeasureText(_versionLabel.Text, _versionLabel.Font).Width + 16;
             _updateButton.Visible = true;
             Log("Update available: v" + found[0].Version + " (you have v" + Program.Version + ").");
@@ -1415,10 +1422,11 @@ namespace ABeautifulPotatoLauncher
 
             var version = new Label
             {
-                Text = Program.VersionLabel,
+                // The build time is in the tooltip; its place went to the website link.
+                Text = Program.FooterVersion,
                 Dock = DockStyle.Right,
                 AutoSize = false,
-                Width = Program.IsBeta ? 200 : 170,
+                Width = Program.IsBeta ? 92 : 60,
                 TextAlign = ContentAlignment.MiddleRight,
                 Padding = new Padding(0, 0, 8, 0),
                 BackColor = Panel,
@@ -1432,11 +1440,31 @@ namespace ABeautifulPotatoLauncher
                 + (Program.BuiltUtc == DateTime.MinValue ? ""
                    : "\r\nBuilt " + Program.BuiltUtc.ToString("yyyy-MM-dd HH:mm") + " UTC")
                 + "\r\nChanges are listed in CHANGELOG.md.");
+            version.Width = TextRenderer.MeasureText(version.Text, version.Font).Width + 16;
             bottomBar.Controls.Add(version);
             _versionLabel = version;
 
+            // The website, a button like Feedback and Settings, just right of
+            // the version (added after it - see the UPDATE button below).
+            var site = new Button
+            {
+                Text = "Website",
+                Dock = DockStyle.Right,
+                Width = 80,
+                FlatStyle = FlatStyle.Flat,
+                BackColor = Color.FromArgb(52, 52, 58),
+                ForeColor = Color.White,
+                Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
+                Cursor = Cursors.Hand,
+                TabStop = false
+            };
+            site.FlatAppearance.BorderColor = Color.FromArgb(78, 78, 86);
+            site.Click += (s, e) => OpenLink(HomeUrl);
+            new ToolTip().SetToolTip(site, "The launcher's page on BeautifulPotato.com");
+            bottomBar.Controls.Add(site);
+
             // Hidden until a newer release is found - see CheckForUpdates.
-            // Added straight after the version, so it sits just right of it.
+            // Added straight after the version and the website link, so it sits just right of them.
             _updateButton = new Button
             {
                 Text = "UPDATE",
@@ -10527,15 +10555,10 @@ private void Launch(Row srv)
                 catch { Program.LogLine(msg); }
             });
 
-            if (IsRunning(GameExe))
-            {
-                MessageBox.Show(
-                    "DayZ is already running.\r\n\r\nClose it completely - check Task Manager for " +
-                    "DayZ_x64.exe and DayZ_BE.exe - then try again.\r\n\r\nLaunching on top of a " +
-                    "running game is itself a cause of \"Game restart required\".",
-                    "Close DayZ first", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            // Launching on top of a running game is itself a cause of "Game
+            // restart required", so it is closed first or not launched at all.
+            if (IsRunning(GameExe) && !OfferToCloseGame(this, "DayZ", "DayZ_x64.exe", "DayZ_BE.exe"))
                 return;
-            }
 
             // ELEVATION IS RECORDED, NOT ENFORCED.
             //
@@ -11241,14 +11264,8 @@ private void Launch(Row srv)
         private void StartWithModsCore(List<ModEntry> mods, ulong appId, int notOnPc)
         {
             ServerStore.SaveName(_name.Text.Trim());
-            if (IsRunning(GameExe))
-            {
-                MessageBox.Show(Host,
-                    "DayZ is already running.\r\n\r\nClose it completely - check Task Manager for " +
-                    "DayZ_x64.exe and DayZ_BE.exe - then try again.",
-                    "Close DayZ first", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            if (IsRunning(GameExe) && !OfferToCloseGame(Host, "DayZ", "DayZ_x64.exe", "DayZ_BE.exe"))
                 return;
-            }
 
             string label = appId == A2S.ExperimentalAppId ? "DayZ Experimental" : "DayZ";
             string steam = FindSteam();
@@ -11377,14 +11394,10 @@ private void Launch(Row srv)
         /// </summary>
         private void LaunchZomboid(Row srv)
         {
-            if (IsRunning(Zomboid.GameExe))
-            {
-                MessageBox.Show(
-                    "Project Zomboid is already running.\r\n\r\nClose it first - it only joins a "
-                    + "server it was started for.",
-                    "Close Project Zomboid first", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            // It only joins a server it was started for, so a running copy has
+            // to go first.
+            if (IsRunning(Zomboid.GameExe) && !OfferToCloseGame(this, "Project Zomboid", Zomboid.GameExe))
                 return;
-            }
 
             Log(Elevation.Describe());
 
@@ -11637,6 +11650,119 @@ private static bool IsRunning(string exeName)
         {
             try { return Process.GetProcessesByName(Path.GetFileNameWithoutExtension(exeName)).Length > 0; }
             catch { return false; }
+        }
+
+        /// <summary>
+        /// The game is already running - often a copy stuck in the background
+        /// after a crash, or one started by something else, with no window to
+        /// close. Asks whether to force it closed; true when nothing of it is
+        /// running any more and the join can go on. Same idea as the crash
+        /// reporter (see DayZCrashReporter), but asked first: this one may be
+        /// a game the player is still in.
+        /// </summary>
+        private bool OfferToCloseGame(IWin32Window owner, string game, params string[] exeNames)
+        {
+            // BETA ONLY: copies started by a script are left running. The
+            // developer's cinematics and test clients run hidden in the
+            // background for minutes at a time; a release still treats every
+            // copy as in the way, because a player never has one of these.
+            var inTheWay = new List<KeyValuePair<string, int>>();     // exe, pid
+            foreach (string exe in exeNames)
+                foreach (var p in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(exe)))
+                    using (p)
+                    {
+                        string why = Program.IsBeta ? ScriptStartedClient(p.Id) : null;
+                        if (why != null) Log("Beta: leaving " + exe + " (pid " + p.Id + ") running - " + why + ".");
+                        else inTheWay.Add(new KeyValuePair<string, int>(exe, p.Id));
+                    }
+            if (inTheWay.Count == 0) return true;
+
+            var answer = MessageBox.Show(owner,
+                game + " is already running.\r\n\r\n"
+                + "It may be stuck in the background - after a crash, or started by something else - "
+                + "and it has to be closed before " + game + " can start again.\r\n\r\n"
+                + "Close it now and carry on? If you are still playing in it, that game ends.",
+                "Close " + game + "?", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
+                MessageBoxDefaultButton.Button2);
+            if (answer != DialogResult.Yes) return false;
+
+            Cursor = Cursors.WaitCursor;
+            string failed = null;
+            bool allGone = true;
+            try
+            {
+                foreach (var kv in inTheWay)
+                {
+                    Process p;
+                    try { p = Process.GetProcessById(kv.Value); }
+                    catch (ArgumentException) { continue; }          // already gone
+                    using (p)
+                    {
+                        try
+                        {
+                            p.Kill();
+                            if (!p.WaitForExit(10000)) allGone = false;
+                            Log("Closed " + kv.Key + " (pid " + kv.Value + ") so " + game + " can start again.");
+                        }
+                        catch (Exception ex)
+                        {
+                            try { if (!p.HasExited) { allGone = false; failed = ex.Message; } }
+                            catch { allGone = false; failed = ex.Message; }
+                            Log("Could not close " + kv.Key + " (pid " + kv.Value + "): " + ex.Message);
+                        }
+                    }
+                }
+            }
+            finally { Cursor = Cursors.Default; }
+
+            if (!allGone)
+            {
+                MessageBox.Show(owner,
+                    game + " could not be closed" + (failed != null ? " (" + failed + ")" : "") + ".\r\n\r\n"
+                    + "Close it in Task Manager - look for " + string.Join(" and ", exeNames)
+                    + " - then try again. If it was started as administrator, Task Manager may need to be too.",
+                    "Close " + game + " first", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return false;
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// Why a running game copy is a script's, not a player's - null when it
+        /// looks like a real game. A real launch goes through BattlEye
+        /// (DayZ_BE.exe starts DayZ_x64.exe); the developer's cinematics and
+        /// test clients are started straight from a script, and offline
+        /// missions run with -mission=. Only consulted in a beta.
+        /// </summary>
+        private static string ScriptStartedClient(int pid)
+        {
+            try
+            {
+                string cmd = null; int parent = 0;
+                using (var q = new System.Management.ManagementObjectSearcher(
+                    "SELECT CommandLine, ParentProcessId FROM Win32_Process WHERE ProcessId = " + pid))
+                    foreach (System.Management.ManagementObject o in q.Get())
+                        using (o)
+                        {
+                            cmd = o["CommandLine"] as string;
+                            parent = Convert.ToInt32(o["ParentProcessId"]);
+                        }
+
+                if (cmd != null && cmd.IndexOf("-mission=", StringComparison.OrdinalIgnoreCase) >= 0)
+                    return "an offline mission (-mission=)";
+
+                if (parent > 0)
+                {
+                    string parentName;
+                    try { using (var pp = Process.GetProcessById(parent)) parentName = pp.ProcessName; }
+                    catch { return null; }                          // its starter is gone: can't tell
+                    foreach (string host in new[] { "powershell", "pwsh", "cmd", "bash", "python", "pythonw", "node", "wscript", "cscript" })
+                        if (parentName.Equals(host, StringComparison.OrdinalIgnoreCase))
+                            return "started by " + parentName + ", not BattlEye";
+                }
+            }
+            catch { }
+            return null;
         }
 
         // ------------------------------------------------- game version --
