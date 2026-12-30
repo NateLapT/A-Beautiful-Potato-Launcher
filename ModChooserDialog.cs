@@ -36,7 +36,8 @@ namespace ABeautifulPotatoLauncher
 
             var current = ModOverrides.For(mod) ?? new ModOverride();
             // The same list as the drop-down under the mod's name - see ModCopies.
-            var candidates = ModCopies.For(mod, steamPath);
+            // Found on a worker thread: it can mean opening thousands of PBOs.
+            var finding = ModCopies.FindAsync(mod, steamPath);
 
             using (var f = new Form())
             {
@@ -109,11 +110,6 @@ namespace ABeautifulPotatoLauncher
                     IntegralHeight = false,
                     Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom
                 };
-                foreach (var c in candidates) list.Items.Add(c);
-
-                // Select whatever is in force now.
-                int startIndex = Math.Max(0, candidates.FindIndex(c => c.InUse));
-                if (list.Items.Count > 0) list.SelectedIndex = startIndex;
                 f.Controls.Add(list);
 
                 var browse = new Button
@@ -167,6 +163,31 @@ namespace ABeautifulPotatoLauncher
                 f.AcceptButton = save;
                 f.CancelButton = cancel;
                 UiCursors.ApplyTo(f);
+
+                Action fill = () =>
+                {
+                    var candidates = finding.Result;
+                    list.Items.Clear();
+                    foreach (var c in candidates) list.Items.Add(c);
+
+                    // Select whatever is in force now.
+                    int startIndex = Math.Max(0, candidates.FindIndex(c => c.InUse));
+                    if (list.Items.Count > 0) list.SelectedIndex = startIndex;
+                    list.Enabled = browse.Enabled = save.Enabled = true;
+                };
+                if (finding.Wait(100)) fill();
+                else
+                {
+                    // Save would record "the normal copy" before the current
+                    // choice is on the list, so it waits too.
+                    list.Items.Add("Looking for copies on this PC...");
+                    list.Enabled = browse.Enabled = save.Enabled = false;
+                    f.Shown += (s, e) => finding.ContinueWith(t =>
+                    {
+                        try { f.BeginInvoke((Action)(() => { if (!f.IsDisposed) fill(); })); }
+                        catch (InvalidOperationException) { }       // closed meanwhile
+                    });
+                }
 
                 if (f.ShowDialog(owner) != DialogResult.OK) return false;
 

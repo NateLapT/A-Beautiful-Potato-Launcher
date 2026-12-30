@@ -821,6 +821,44 @@ namespace ABeautifulPotatoLauncher
             return result;
         }
 
+        // ---- what each mod folder's PBOs are ----
+
+        private static string PboIdsFile { get { return Path.Combine(Dir, "pbo-ids.tsv"); } }
+
+        /// <summary>
+        /// Rows of folder, contents stamp, then one id per PBO - see ModCopies.
+        /// The id count is written too, so a line cut short is not believed.
+        /// </summary>
+        public static void SavePboIds(IEnumerable<string[]> rows)
+        {
+            try
+            {
+                var sb = new StringBuilder();
+                foreach (var r in rows)
+                    sb.Append(r.Length - 2).Append('\t').Append(string.Join("\t", r.Select(Clean))).Append('\n');
+                File.WriteAllText(PboIdsFile, sb.ToString(), Encoding.UTF8);
+            }
+            catch { }
+        }
+
+        public static List<string[]> LoadPboIds()
+        {
+            var rows = new List<string[]>();
+            try
+            {
+                if (!File.Exists(PboIdsFile)) return rows;
+                foreach (string line in File.ReadAllLines(PboIdsFile, Encoding.UTF8))
+                {
+                    var f = line.Split('\t');
+                    int count;
+                    if (f.Length < 3 || !int.TryParse(f[0], out count) || f.Length != count + 3) continue;
+                    rows.Add(f.Skip(1).ToArray());
+                }
+            }
+            catch { }
+            return rows;
+        }
+
         private static string Stamp(DateTime t)
         {
             return t == DateTime.MinValue ? "0"

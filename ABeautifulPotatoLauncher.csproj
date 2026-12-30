@@ -30,7 +30,7 @@
          beta never counts as newer than the release that follows it. Reset it
          to 0 when cutting a release. -->
     <Beta>true</Beta>
-    <BetaBuild>5</BetaBuild>
+    <BetaBuild>6</BetaBuild>
 
     <Version Condition="'$(Beta)' == 'true' And '$(BetaBuild)' != '0'">$(VersionBase).$(BetaBuild)</Version>
     <Version Condition="'$(Version)' == ''">$(VersionBase)</Version>

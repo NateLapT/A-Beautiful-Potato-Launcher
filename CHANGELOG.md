@@ -30,6 +30,13 @@ arbitrary until you know what they were measured against.
 
 ### Fixed
 
+- **Clicking a mod's name no longer freezes the launcher.** Its list of copies
+  was worked out on the window's own thread by opening every PBO of every
+  local mod - over a minute with about 1,100 local mod folders. The menu (and
+  Edit in the mod's info) now opens at once and fills in when the search is
+  done, and what was learned is saved, so later starts only re-read folders
+  that changed.
+
 - **Closing the install box stops the launcher.** Clicking X (or Esc) on the
   "Install" / "Update the installed launcher" box used to start the launcher
   anyway, after a pause. Now only "Run this copy" opens it.

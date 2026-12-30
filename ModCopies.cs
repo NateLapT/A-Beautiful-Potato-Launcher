@@ -124,8 +124,12 @@ namespace ABeautifulPotatoLauncher
 
         /// <summary>
         /// Reads every local mod's PBO headers ahead of time, on a background
-        /// thread, so the first drop-down opens at once instead of after the
-        /// few seconds the first read takes (measured: 3.3 s for 57 folders).
+        /// thread, and saves what it learned for the next start.
+        ///
+        /// The first read is slow - the antivirus scans each PBO as it is
+        /// opened. Measured: 3.3 s for 57 folders; a player with 1,100 folders
+        /// and 7,400 PBOs waited over a minute (2026-12-30). So nothing on the
+        /// window's own thread may wait for it: see FindAsync.
         /// </summary>
         public static void WarmUp(string steamPath)
         {
@@ -134,10 +138,31 @@ namespace ABeautifulPotatoLauncher
                 try
                 {
                     ModIndex.EnsureScanned(steamPath);
+                    int n = 0;
                     foreach (var m in ModIndex.All())
-                        if (m.IsLocal) PboIds(m.Folder);
+                    {
+                        if (!m.IsLocal) continue;
+                        PboIds(m.Folder);
+                        // Now and then along the way, so closing the launcher
+                        // early doesn't throw the work away.
+                        if (++n % 100 == 0) SaveCache(false);
+                    }
+                    SaveCache(true);
                 }
                 catch { }
+            });
+        }
+
+        /// <summary>
+        /// For, on a worker thread. The window must never call For itself: it
+        /// can mean opening thousands of files.
+        /// </summary>
+        public static System.Threading.Tasks.Task<List<ModCopy>> FindAsync(Mod mod, string steamPath)
+        {
+            return System.Threading.Tasks.Task.Run(() =>
+            {
+                try { return For(mod, steamPath); }
+                catch { return new List<ModCopy>(); }
             });
         }
 
@@ -152,6 +177,47 @@ namespace ABeautifulPotatoLauncher
 
         private static readonly Dictionary<string, KeyValuePair<DateTime, string[]>> Cache =
             new Dictionary<string, KeyValuePair<DateTime, string[]>>(StringComparer.OrdinalIgnoreCase);
+
+        // One reader at a time. The warm-up, the marker search and a click all
+        // want the same folders; without this each opened every PBO itself.
+        private static readonly object ReadGate = new object();
+
+        /// <summary>What an earlier run learned about a folder, until this run has checked it.</summary>
+        private sealed class SavedIds { public string Contents; public string[] Ids; }
+        private static Dictionary<string, SavedIds> _saved;                    // under Cache's lock
+        private static readonly Dictionary<string, string> ContentsOf =        // under Cache's lock
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        private static bool _dirty;                                            // under Cache's lock
+
+        /// <summary>
+        /// The folder's PBOs by count, size and date. Read from the folder
+        /// listing, so no PBO is opened. The folder's own date is not enough
+        /// across runs: a rebuilt PBO of the same name does not change it.
+        /// </summary>
+        private static string Contents(FileInfo[] pbos)
+        {
+            long size = 0, dates = 0;
+            foreach (var p in pbos) { size += p.Length; dates = unchecked(dates * 31 + p.LastWriteTimeUtc.Ticks); }
+            return pbos.Length + "-" + size + "-" + dates;
+        }
+
+        private static void SaveCache(bool complete)
+        {
+            var rows = new Dictionary<string, SavedIds>(StringComparer.OrdinalIgnoreCase);
+            lock (Cache)
+            {
+                if (!_dirty && !complete) return;
+                // Folders not reached yet keep what was saved. After a full
+                // pass, anything not seen is gone from this PC.
+                if (!complete && _saved != null)
+                    foreach (var kv in _saved) rows[kv.Key] = kv.Value;
+                foreach (var kv in Cache)
+                    if (ContentsOf.ContainsKey(kv.Key))
+                        rows[kv.Key] = new SavedIds { Contents = ContentsOf[kv.Key], Ids = kv.Value.Value };
+                _dirty = false;
+            }
+            ServerStore.SavePboIds(rows.Select(r => new[] { r.Key, r.Value.Contents }.Concat(r.Value.Ids).ToArray()));
+        }
 
         /// <summary>
         /// What identifies each PBO in a mod's addons folder: the prefix in its
@@ -174,13 +240,40 @@ namespace ABeautifulPotatoLauncher
                     if (Cache.TryGetValue(addons, out hit) && hit.Key == stamp) return hit.Value;
                 }
 
-                var ids = Directory.GetFiles(addons, "*.pbo")
-                                   .Select(p => PboPrefix(p) ?? Path.GetFileNameWithoutExtension(p))
-                                   .Select(s => s.Replace('/', '\\').Trim('\\').ToLowerInvariant())
-                                   .Distinct()
-                                   .ToArray();
-                lock (Cache) Cache[addons] = new KeyValuePair<DateTime, string[]>(stamp, ids);
-                return ids;
+                lock (ReadGate)
+                {
+                    SavedIds saved;
+                    lock (Cache)
+                    {
+                        // Another thread may have read it while this one waited.
+                        KeyValuePair<DateTime, string[]> hit;
+                        if (Cache.TryGetValue(addons, out hit) && hit.Key == stamp) return hit.Value;
+
+                        if (_saved == null)
+                        {
+                            _saved = new Dictionary<string, SavedIds>(StringComparer.OrdinalIgnoreCase);
+                            foreach (var row in ServerStore.LoadPboIds())
+                                _saved[row[0]] = new SavedIds { Contents = row[1], Ids = row.Skip(2).ToArray() };
+                        }
+                        _saved.TryGetValue(addons, out saved);
+                    }
+
+                    var pbos = new DirectoryInfo(addons).GetFiles("*.pbo");
+                    string contents = Contents(pbos);
+                    bool same = saved != null && saved.Contents == contents;
+                    var ids = same ? saved.Ids
+                        : pbos.Select(p => PboPrefix(p.FullName) ?? Path.GetFileNameWithoutExtension(p.Name))
+                              .Select(s => s.Replace('/', '\\').Trim('\\').ToLowerInvariant())
+                              .Distinct()
+                              .ToArray();
+                    lock (Cache)
+                    {
+                        Cache[addons] = new KeyValuePair<DateTime, string[]>(stamp, ids);
+                        ContentsOf[addons] = contents;
+                        if (!same) _dirty = true;
+                    }
+                    return ids;
+                }
             }
             catch { return new string[0]; }
         }

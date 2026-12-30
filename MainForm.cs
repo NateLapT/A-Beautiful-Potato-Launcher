@@ -10108,14 +10108,11 @@ namespace ABeautifulPotatoLauncher
         /// </summary>
         private void ShowModCopiesMenu(Mod mod, Rectangle cell)
         {
-            string steam = FindSteam();
-            List<ModCopy> copies;
-            Cursor = Cursors.WaitCursor;
-            try { copies = ModCopies.For(mod, steam); }
-            finally { Cursor = Cursors.Default; }
-
-            var ov = ModOverrides.For(mod);
-            bool off = ov != null && !ov.Enabled;
+            // Never worked out here: it can mean opening thousands of PBOs, and
+            // that froze the window for over a minute. Usually it is ready at
+            // once; when it isn't, the menu opens anyway and fills in.
+            var finding = ModCopies.FindAsync(mod, FindSteam());
+            bool ready = finding.Wait(100);
 
             var menu = new ContextMenuStrip
             {
@@ -10125,6 +10122,39 @@ namespace ABeautifulPotatoLauncher
                 ShowCheckMargin = true,
                 Renderer = new ToolStripProfessionalRenderer(new DarkMenu())
             };
+            menu.Closed += (s, e) => BeginInvoke((Action)menu.Dispose);
+
+            if (ready) FillModCopiesMenu(menu, mod, finding.Result);
+            else
+            {
+                menu.Items.Add(new ToolStripMenuItem("Looking for copies of " + mod.Name + " on this PC...")
+                {
+                    ForeColor = Color.FromArgb(110, 110, 118),
+                    BackColor = Panel2,
+                    Enabled = false
+                });
+                finding.ContinueWith(t =>
+                {
+                    try
+                    {
+                        BeginInvoke((Action)(() =>
+                        {
+                            if (_closing || menu.IsDisposed || !menu.Visible) return;   // closed meanwhile
+                            menu.Items.Clear();
+                            FillModCopiesMenu(menu, mod, t.Result);
+                        }));
+                    }
+                    catch (InvalidOperationException) { }       // the window closed
+                });
+            }
+            menu.Show(_mods, new Point(cell.Left, cell.Bottom));
+        }
+
+        private void FillModCopiesMenu(ContextMenuStrip menu, Mod mod, List<ModCopy> copies)
+        {
+            var ov = ModOverrides.For(mod);
+            bool off = ov != null && !ov.Enabled;
+
             Func<string, bool, bool, EventHandler, ToolStripMenuItem> add = (text, check, enabled, handler) =>
             {
                 var item = new ToolStripMenuItem(text)
@@ -10167,9 +10197,6 @@ namespace ABeautifulPotatoLauncher
                 var cur = ModOverrides.For(mod);
                 ChooseModCopy(mod, new ModOverride { Enabled = off, Folder = cur == null ? "" : cur.Folder });
             });
-
-            menu.Closed += (s, e) => BeginInvoke((Action)menu.Dispose);
-            menu.Show(_mods, new Point(cell.Left, cell.Bottom));
         }
 
         // ---- "other versions on this PC" marker ----
