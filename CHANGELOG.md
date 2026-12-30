@@ -41,6 +41,8 @@ arbitrary until you know what they were measured against.
   Node) or running an offline -mission= as in the way, so joining works while
   cinematics and tests run hidden in the background. A release still offers
   to close every copy.
+- **No install offer.** A beta runs from wherever it was built or saved and
+  never offers to install itself over the release.
 
 ## [0.98] - 2026-12-24
 

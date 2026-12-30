@@ -14,7 +14,7 @@
 //  Settings, favourites and the server cache live in %AppData%, not in the
 //  program folder, so reinstalling or updating never touches them.
 //
-//  A developer build (anything under a bin\ folder) never asks.
+//  A developer build (anything under a bin\ folder) and any beta never ask.
 // ---------------------------------------------------------------------------
 
 using System;
@@ -88,7 +88,9 @@ namespace ABeautifulPotatoLauncher
                 return false;
             }
 
-            if (IsDevBuild || args.Any(a => a.Equals("--no-install", StringComparison.OrdinalIgnoreCase)))
+            // A beta never offers to install itself over the release - betas run
+            // from wherever they were built or saved (bin\, Builds\...\Latest).
+            if (Program.IsBeta || IsDevBuild || args.Any(a => a.Equals("--no-install", StringComparison.OrdinalIgnoreCase)))
                 return false;
 
             string installed = InstalledVersion();
