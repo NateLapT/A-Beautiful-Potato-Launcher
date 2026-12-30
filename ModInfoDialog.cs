@@ -245,6 +245,13 @@ namespace ABeautifulPotatoLauncher
                 // The copy that will really be loaded - the player's choice if
                 // they made one - not always the workshop copy.
                 string folder = ModCopies.InUseFolder(mod, steamPath) ?? ModFolder(mod, steamPath);
+
+                // The Workshop copy opens through DayZ's own "@Name" junction
+                // when there is one, not the numeric folder it points to. A
+                // copy the player chose opens where it really is.
+                if (folder != null && mod.WorkshopId != 0 && steamPath != null
+                    && string.Equals(folder, SteamWorkshop.ItemPath(steamPath, mod.WorkshopId), StringComparison.OrdinalIgnoreCase))
+                    folder = WorkshopLinks.LinkFolder(steamPath, mod.WorkshopId) ?? folder;
                 var openFolder = MakeBtn("Explorer", new Rectangle(154, by, 120, 30));
                 openFolder.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
                 openFolder.Enabled = folder != null && Directory.Exists(folder);

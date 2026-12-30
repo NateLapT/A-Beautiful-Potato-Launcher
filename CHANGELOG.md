@@ -37,6 +37,10 @@ arbitrary until you know what they were measured against.
   done, and what was learned is saved, so later starts only re-read folders
   that changed.
 
+- **Explorer in a mod's info opens the "@Name" folder.** It opened the
+  Workshop folder named by number instead of DayZ's own junction to it. A mod
+  with no junction still opens the numbered folder.
+
 - **Closing the install box stops the launcher.** Clicking X (or Esc) on the
   "Install" / "Update the installed launcher" box used to start the launcher
   anyway, after a pause. Now only "Run this copy" opens it.
